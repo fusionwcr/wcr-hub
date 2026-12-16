@@ -69,6 +69,7 @@
       u.emails = Array.isArray(u.emails) ? strs(u.emails) : null;
       u.tags = uniq(strs(u.tags)); u.urls = strs(u.urls); u.star = !!u.star;
       u.group = typeof u.group === 'string' ? u.group : null;
+      u.alias = normAlias(u.alias);
     });
     if (!o.tags || typeof o.tags !== 'object' || Array.isArray(o.tags)) o.tags = {};
     Object.keys(o.tags).forEach(function (t) {
@@ -99,6 +100,8 @@
     });
     return o;
   }
+  // ชื่อที่แสดงใน WCR Hub (ชื่อเล่น) · ว่าง/ไม่ใช่ข้อความ = null (ใช้ชื่อใน browser) · server รับได้ไม่เกิน 80 ตัว
+  function normAlias(v) { return typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : null; }
   function normRaw(a) {
     return (Array.isArray(a) ? a : []).filter(function (r) {
       return r && typeof r.key === 'string' && (r.browser === 'chrome' || r.browser === 'edge') && typeof r.dir === 'string';
@@ -140,15 +143,17 @@
   function tagColor(t) { var r = S.data.tags[t]; return r && isColor(r.color) ? r.color : hashColor(t); }
   function uOf(key, create) {
     var u = S.data.profiles[key];
-    if (!u && create) u = S.data.profiles[key] = { emails: null, tags: [], urls: [], star: false, group: null };
+    if (!u && create) u = S.data.profiles[key] = { emails: null, tags: [], urls: [], star: false, group: null, alias: null };
     return u;
   }
   function merge(r) {
     var u = S.data.profiles[r.key] || {};
     var auto = strs(r.autoEmails);
     var custom = Array.isArray(u.emails);
+    var bname = String(r.name || r.dir), alias = normAlias(u.alias);
+    if (alias === bname) alias = null;
     var p = {
-      raw: r, key: r.key, browser: r.browser, dir: r.dir, name: String(r.name || r.dir),
+      raw: r, key: r.key, browser: r.browser, dir: r.dir, name: alias || bname, bname: bname, alias: alias,
       color: isColor(r.color) ? r.color : hashColor(r.key), lastUsed: +r.lastUsed || 0,
       autoEmails: auto, gaiaName: r.gaiaName || '', customEmails: custom, emails: custom ? u.emails.slice() : auto,
       tags: (u.tags || []).slice(), urls: (u.urls || []).slice(), star: !!u.star,
@@ -156,7 +161,7 @@
     };
     p.initial = initials(p.name);
     p.whenTxt = fmtWhen(p.lastUsed);
-    p.hay = [p.name, p.dir, p.gaiaName].concat(p.emails, p.tags, p.urls).join(' ').toLowerCase();
+    p.hay = [p.name, alias ? bname : '', p.dir, p.gaiaName].concat(p.emails, p.tags, p.urls).join(' ').toLowerCase();
     return p;
   }
   function remerge(p) { Object.assign(p, merge(p.raw)); sortedCache = null; }
@@ -406,13 +411,15 @@
   function rowHtml(p, depth) {
     if (p.html !== null && p.hd === depth) return p.html;
     var em = p.emails, tree = depth >= 0;
-    var sub = p.urls.length ? '<span class="link">↗ ' + esc(p.urls.map(host).join(', ')) + '</span>' : esc(p.dir);
+    var links = p.urls.length ? '<span class="link">↗ ' + esc(p.urls.map(host).join(', ')) + '</span>' : '';
+    // มีชื่อเล่น → บรรทัดรองบอกชื่อจริงใน browser แทนชื่อโฟลเดอร์
+    var sub = p.alias ? 'ชื่อใน ' + brName(p) + ': ' + esc(p.bname) + (links ? ' · ' + links : '') : (links || esc(p.dir));
     var tags = p.tags.map(function (t) { return '<span class="tag" style="--c:' + esc(tagColor(t)) + '">' + esc(t) + '</span>'; }).join('');
     var h = '<tr data-k="' + esc(p.key) + '"' + (tree ? ' draggable="true"' : '') + '>' +
       '<td><button class="star' + (p.star ? ' on' : '') + '" title="ติดดาว (Ctrl+D)">' + (p.star ? '★' : '☆') + '</button></td>' +
       '<td><div class="who"' + (tree ? ' style="padding-left:' + (depth * 16) + 'px"' : '') + '><div class="av" style="background:' + esc(p.color) + '">' + esc(p.initial) +
       '<span class="b ' + (p.browser === 'edge' ? 'be' : 'bc') + '"></span></div>' +
-      '<div><div class="nm" title="' + esc(p.name) + '">' + esc(p.name) + '</div><div class="sub">' + sub + '</div></div></div></td>' +
+      '<div><div class="nm"><span class="nmt" title="' + esc(p.name) + ' · คลิกเพื่อตั้งชื่อที่แสดง">' + esc(p.name) + '</span></div><div class="sub">' + sub + '</div></div></div></td>' +
       '<td class="em ed-cell" title="คลิกเพื่อแก้อีเมล">' + (em.length ? '<div class="emw"><span class="mail">' + esc(em[0]) + '</span>' +
         (em.length > 1 ? '<span class="more" title="' + esc(em.slice(1).join('\n')) + '">+' + (em.length - 1) + '</span>' : '') + '</div>' : '<span class="muted">—</span>') + '</td>' +
       '<td class="tg ed-cell" title="คลิกเพื่อแก้แท็ก"><div class="tgw">' + (tags || '<span class="muted">—</span>') + '</div></td>' +
@@ -421,6 +428,7 @@
     p.html = h; p.hd = depth;
     return h;
   }
+  function brName(p) { return p.browser === 'edge' ? 'Edge' : 'Chrome'; }
   function invalidateRows() { P.forEach(function (p) { p.html = null; }); }
   function subtreeAll(id) { // จำนวนโปรไฟล์ทั้งหมดในกลุ่ม (ไม่สนตัวกรอง) + มีกลุ่มย่อยไหม
     var ids = new Set([id]);
@@ -646,7 +654,7 @@
       var raw = normRaw(r && r.profiles), sig = JSON.stringify(raw);
       if (sig === rawSig) { if (manual) toast('รีโหลดแล้ว · ไม่มีโปรไฟล์ใหม่'); return; }
       var old = new Set(P.map(function (p) { return p.key; }));
-      rawSig = sig; rebuildAll(raw);
+      rawSig = sig; rebuildAll(raw); refreshModal();
       var fresh = P.filter(function (p) { return !old.has(p.key); }).map(function (p) { return p.key; });
       if (fresh.length) flash(fresh);
       var target = pendingNew && PK.has(pendingNew) ? pendingNew : (fresh.length === 1 ? fresh[0] : null);
@@ -680,6 +688,36 @@
         patchU(p, { emails: v.split(/[,\s;]+/).map(function (s) { return s.trim(); }).filter(Boolean) });
         toast('บันทึกอีเมลแล้ว');
       }
+      renderRows(true);
+    }
+    inp.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    inp.addEventListener('blur', function () { finish(true); });
+  }
+
+  /* ================= inline edit: ชื่อที่แสดง (alias) ================= */
+  function editName(p, tr) {
+    closeFloating();
+    var nm = tr.querySelector('.nm'); if (!nm || nm.querySelector('.inl')) return;
+    var key = p.key, wasDrag = tr.draggable;
+    tr.draggable = false; // แถวลากได้ (ต้นไม้) → ลากเลือกข้อความในช่องไม่ได้
+    nm.classList.add('editing');
+    nm.innerHTML = '<input class="inl n" maxlength="80">';
+    var inp = nm.firstChild; inp.value = p.name; inp.placeholder = p.bname; inp.focus(); inp.select();
+    var done = false;
+    function finish(save) {
+      if (done) return; done = true;
+      var cur = PK.get(key) || p; // รายชื่ออาจรีโหลดระหว่างพิมพ์
+      var v = normAlias(inp.value);
+      if (v === cur.bname) v = null; // ว่าง หรือ ตรงกับชื่อใน browser = ไม่มีชื่อเล่น
+      if (save && v !== cur.alias) {
+        patchU(cur, { alias: v });
+        toast(v ? 'ตั้งชื่อ ' + v + ' แล้ว' : 'ใช้ชื่อใน ' + brName(cur) + ': ' + cur.bname);
+      }
+      tr.draggable = wasDrag;
       renderRows(true);
     }
     inp.addEventListener('keydown', function (e) {
@@ -858,6 +896,7 @@
       var p = PK.get(tr.dataset.k); if (!p) return;
       if (selKey !== p.key) setSel(p.key);
       if (e.target.closest('.star')) return toggleStar(p);
+      if (e.target.closest('.nmt')) return editName(p, tr);
       if (e.target.closest('td.em')) return editEmail(p, e.target.closest('td'));
       if (e.target.closest('td.tg')) return openTagPop(p, e.target.closest('td'));
       if (e.target.closest('.ed')) return openModal(p);
@@ -993,11 +1032,48 @@
     var av = $('m-av'); av.style.background = p.color;
     av.innerHTML = esc(p.initial) + '<span class="b"><svg><use href="#i-' + (p.browser === 'edge' ? 'edge' : 'chrome') + '"/></svg></span>';
     $('m-name').textContent = p.name; $('m-name').title = p.name;
-    $('m-sub').textContent = (p.browser === 'edge' ? 'Microsoft Edge' : 'Google Chrome') + (p.gaiaName ? ' · ' + p.gaiaName : '');
+    $('m-alias').value = p.alias || ''; $('m-alias').placeholder = p.bname;
+    $('m-ren').textContent = 'เปลี่ยนชื่อใน ' + brName(p) + ' ↗';
+    $('m-ren').title = 'เปิดโปรไฟล์นี้ใน ' + brName(p) + ' เพื่อเปลี่ยนชื่อจริง';
+    $('m-ahint').hidden = true;
+    modalSub(p);
     $('m-dir').textContent = 'โฟลเดอร์: ' + p.dir; $('m-last').textContent = 'ใช้ล่าสุด: ' + p.whenTxt;
     $('m-mails').querySelector('input').value = ''; $('m-tags').querySelector('input').value = '';
     drawModal(); $('scrim').classList.add('open');
-    setTimeout(function () { $('m-mails').querySelector('input').focus(); }, 30);
+    setTimeout(function () { var a = $('m-alias'); a.focus(); a.select(); }, 30);
+  }
+  function modalSub(p) {
+    $('m-sub').textContent = (p.browser === 'edge' ? 'Microsoft Edge' : 'Google Chrome') + (p.gaiaName ? ' · ' + p.gaiaName : '') +
+      (p.alias ? ' · ชื่อใน ' + brName(p) + ': ' + p.bname : '');
+  }
+  // หลังรีโหลดรายชื่อ (เช่น กลับจากเปลี่ยนชื่อใน Chrome) → modal ที่เปิดค้างใช้ชื่อใหม่ของ browser
+  function refreshModal() {
+    if (!editing || !$('scrim').classList.contains('open')) return;
+    var p = PK.get(editing.key); if (!p) return;
+    editing = p; $('m-alias').placeholder = p.bname; modalSub(p);
+    if (!$('m-alias').value.trim()) { $('m-name').textContent = p.bname; $('m-name').title = p.bname; }
+  }
+  // ปุ่ม "เปลี่ยนชื่อใน Chrome/Edge ↗" — server เปิดโปรไฟล์ (browser ไม่รับ chrome:// จาก command line → direct:false)
+  var RENAME_HOW = {
+    chrome: 'หรือคลิกรูปโปรไฟล์มุมขวาบน → ✎',
+    edge: 'หรือคลิกรูปโปรไฟล์มุมซ้ายบน → จัดการการตั้งค่าโปรไฟล์'
+  };
+  function openBrowserRename(p) {
+    var a = $('m-ren'); if (a.classList.contains('busy')) return;
+    a.classList.add('busy');
+    hub.api('POST', '/api/open-settings', { browser: p.browser, dir: p.dir }).then(function (r) {
+      var page = r && typeof r.page === 'string' ? r.page : '', bn = brName(p), direct = !!(r && r.direct);
+      if (!direct && page) copyText(page);
+      // ขั้นตอนอยู่ใต้ช่องชื่อ (ค้างไว้จนปิด modal) · toast แค่สั้นๆ ไม่บังปุ่มบันทึก
+      var h = $('m-ahint');
+      h.textContent = direct ? 'เปลี่ยนชื่อใน ' + bn + ' เสร็จแล้วกลับมาที่นี่ ชื่อจะอัปเดตเอง'
+        : 'ในหน้าต่าง ' + bn + ' ที่เพิ่งเปิด กด Ctrl+L → Ctrl+V → Enter (คัดลอกลิงก์ให้แล้ว) · ' + RENAME_HOW[p.browser];
+      h.hidden = false;
+      toast('เปิด ' + bn + ' แล้ว' + (direct ? '' : ' · คัดลอกลิงก์หน้าเปลี่ยนชื่อให้แล้ว'));
+      // โหมด host: หลบให้เห็นหน้าต่าง browser (modal ค้างไว้ · กลับมาแล้วรีโหลดชื่อเอง)
+      if (hub.host && !pinned) { flushData(); hub.hostPost({ cmd: 'hide' }); }
+    }, function (e) { toast('เปิด ' + brName(p) + ' ไม่สำเร็จ: ' + e.message, true); })
+      .then(function () { a.classList.remove('busy'); });
   }
   function closeModal() { $('scrim').classList.remove('open'); mgCombo.hide(); editing = null; }
   function normUrl(u) { u = u.trim(); if (!u) return ''; if (!/^[a-z]+:\/\//i.test(u)) u = 'https://' + u; return u; }
@@ -1011,10 +1087,21 @@
     if (bad.length) { toast('ลิงก์ไม่ถูกต้อง: ' + bad[0], true); return; }
     var tags = uniq(draft.tags); tags.forEach(registerTag);
     var p = editing;
-    patchU(p, { emails: draft.custom ? uniq(draft.emails) : null, tags: tags, urls: urls, group: draft.group || null });
+    var alias = normAlias($('m-alias').value); if (alias === p.bname) alias = null;
+    patchU(p, { emails: draft.custom ? uniq(draft.emails) : null, tags: tags, urls: urls, group: draft.group || null, alias: alias });
     closeModal(); renderAll(); toast('บันทึกแล้ว');
   }
   function bindModal() {
+    // ช่อง "ชื่อที่แสดง" บนสุดของ modal (สร้างจาก JS · index.html ไม่ต้องแก้)
+    var f = document.createElement('div'); f.className = 'fld';
+    f.innerHTML = '<div class="lrow"><label for="m-alias">ชื่อที่แสดง</label><a class="m-ren" id="m-ren" tabindex="0" role="button"></a></div>' +
+      '<input class="fin" id="m-alias" maxlength="80" autocomplete="off"><div class="hint" id="m-ahint" hidden></div>';
+    var body = document.querySelector('#scrim .m-body'); body.insertBefore(f, body.firstChild);
+    $('m-alias').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); saveModal(); } });
+    $('m-alias').addEventListener('input', function (e) { var v = e.target.value.trim() || (editing && editing.bname) || ''; $('m-name').textContent = v; $('m-name').title = v; });
+    $('m-ren').addEventListener('mousedown', function (e) { e.preventDefault(); }); // โฟกัสค้างที่ช่องชื่อ → Enter ยังเป็น "บันทึก"
+    $('m-ren').addEventListener('click', function () { if (editing) openBrowserRename(editing); });
+    $('m-ren').addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.key === ' ') && editing) { e.preventDefault(); e.stopPropagation(); openBrowserRename(editing); } });
     $('m-x').onclick = closeModal; $('m-cancel').onclick = closeModal; $('m-save').onclick = saveModal;
     $('scrim').addEventListener('mousedown', function (e) { if (e.target === $('scrim')) closeModal(); });
     $('m-mails').querySelector('input').addEventListener('keydown', function (e) {
@@ -1311,9 +1398,9 @@
 
   /* ================= misc ================= */
   var toastT = 0;
-  function toast(t, err) {
+  function toast(t, err, ms) {
     var el = $('toast'); $('toast-t').textContent = t; el.classList.toggle('err', !!err); el.classList.add('show');
-    clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, err ? 3500 : 1800);
+    clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, ms || (err ? 3500 : 1800));
   }
   function copyText(s) {
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(s).catch(function () { fallbackCopy(s); });
@@ -1405,7 +1492,7 @@
   // ให้แอปใน iframe ใช้
   hub._profiles = function () {
     return P.map(function (p) {
-      return { key: p.key, browser: p.browser, dir: p.dir, name: p.name, color: p.color, emails: p.emails.slice(), autoEmails: p.autoEmails.slice(),
+      return { key: p.key, browser: p.browser, dir: p.dir, name: p.name, browserName: p.bname, alias: p.alias, color: p.color, emails: p.emails.slice(), autoEmails: p.autoEmails.slice(),
         tags: p.tags.slice(), urls: p.urls.slice(), star: p.star, lastUsed: p.lastUsed, group: p.group, groupName: p.group ? gName(p.group) : '' };
     });
   };

@@ -1,7 +1,7 @@
 ﻿<#
   WCR Hub — server/hub.ps1  (Windows PowerShell 5.1 · ไฟล์เดียว)
   launcher + HTTP server เล็กบน 127.0.0.1 → เปิด Edge --app → ปิดหน้าต่างแล้ว server ดับเอง
-  สเปก: ../DESIGN.md ข้อ 3–8, 12–14
+  สเปก: ../DESIGN.md ข้อ 3–8, 12–14, 17
 
   hub.ps1 [-AppRoot <dir>] [-DataRoot <dir>] [-NoBrowser] [-Port <n>] [-DryRun] [-HostPid <n>]
   -HostPid = โหมดหน้าต่างลอย (§16): WcrHub.exe อ่านบรรทัด URL= จาก stdout · server ดับเมื่อ host หาย
@@ -574,16 +574,24 @@ function New-LaunchResp([string]$exe, [string[]]$argList, $extra) {
   return (New-JsonResp 200 (ConvertTo-HubJson $o))
 }
 
-function Invoke-Open($req) {
+# ตรวจ { browser, dir } (DESIGN §4) → @{ Obj; Bn; Dir } หรือ @{ Resp = <400> }
+function Read-ProfileTarget($req) {
   $j = Read-BodyJson $req
-  if (-not $j.Ok) { return (New-ErrResp 400 $j.Err) }
+  if (-not $j.Ok) { return @{ Resp = (New-ErrResp 400 $j.Err) } }
   $o = $j.Obj
-  if (-not ($o -is [Collections.IDictionary])) { return (New-ErrResp 400 'ต้องเป็น object') }
-  $bn = $o['browser']; $dir = $o['dir']; $urls = $o['urls']
-  if (-not ($bn -is [string]) -or ($bn -cne 'chrome' -and $bn -cne 'edge')) { return (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') }
-  if (-not ($dir -is [string]) -or $dir.Length -eq 0 -or $dir.Length -gt 100 -or $dir.Contains('"') -or $dir.StartsWith('-')) { return (New-ErrResp 400 'dir ไม่ถูกต้อง') }
+  if (-not ($o -is [Collections.IDictionary])) { return @{ Resp = (New-ErrResp 400 'ต้องเป็น object') } }
+  $bn = $o['browser']; $dir = $o['dir']
+  if (-not ($bn -is [string]) -or ($bn -cne 'chrome' -and $bn -cne 'edge')) { return @{ Resp = (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') } }
+  if (-not ($dir -is [string]) -or $dir.Length -eq 0 -or $dir.Length -gt 100 -or $dir.Contains('"') -or $dir.StartsWith('-')) { return @{ Resp = (New-ErrResp 400 'dir ไม่ถูกต้อง') } }
   $ls = Get-LocalState $bn
-  if ($null -eq $ls -or -not $ls.Dirs.Contains($dir)) { return (New-ErrResp 400 'ไม่พบโปรไฟล์นี้') }
+  if ($null -eq $ls -or -not $ls.Dirs.Contains($dir)) { return @{ Resp = (New-ErrResp 400 'ไม่พบโปรไฟล์นี้') } }
+  return @{ Obj = $o; Bn = [string]$bn; Dir = [string]$dir }
+}
+
+function Invoke-Open($req) {
+  $t = Read-ProfileTarget $req
+  if ($t.Resp) { return $t.Resp }
+  $bn = $t.Bn; $dir = $t.Dir; $urls = $t.Obj['urls']
   $ul = [System.Collections.Generic.List[string]]::new()
   if ($null -ne $urls) {
     if ($urls -is [string] -or -not ($urls -is [Collections.IList])) { return (New-ErrResp 400 'urls ต้องเป็น array') }
@@ -601,6 +609,26 @@ function Invoke-Open($req) {
   $arr = $argList.ToArray()
   [void](Invoke-Launch $exe $arr "open $bn|$dir")
   return (New-LaunchResp $exe $arr $null)
+}
+
+# หน้าเปลี่ยนชื่อโปรไฟล์ของ browser (DESIGN §17) — สตริงตายตัวฝั่ง server · ไม่รับ URL จาก client
+# ทดลองจริง 2026-12-16 (Chrome 158 / Edge 159, user-data-dir ชั่วคราว): ส่ง chrome:// / edge:// ทาง command line
+# ทั้งตอนเปิดใหม่และตอน browser รันอยู่ → browser ทิ้ง URL เปิดแค่แท็บใหม่ → เปิดเฉพาะโปรไฟล์ แล้วหน้าเว็บบอกทางไปเอง
+$script:SettingsPage = @{ chrome = 'chrome://settings/manageProfile'; edge = 'edge://settings/profiles' }
+$script:SettingsOnCmdLine = $false   # วันไหน browser ยอมรับแล้วค่อยเปลี่ยนเป็น $true
+function Invoke-OpenSettings($req) {
+  $t = Read-ProfileTarget $req
+  if ($t.Resp) { return $t.Resp }
+  $bn = $t.Bn; $dir = $t.Dir
+  $exe = Find-BrowserExe $bn
+  if (-not $exe) { return (New-ErrResp 400 'ไม่ได้ติดตั้ง browser นี้') }
+  $page = [string]$script:SettingsPage[$bn]
+  $argList = [System.Collections.Generic.List[string]]::new()
+  $argList.Add('--profile-directory="' + $dir + '"')
+  if ($script:SettingsOnCmdLine) { $argList.Add('"' + $page + '"') }
+  $arr = $argList.ToArray()
+  [void](Invoke-Launch $exe $arr "open-settings $bn|$dir")
+  return (New-LaunchResp $exe $arr ([ordered]@{ page = $page; direct = [bool]$script:SettingsOnCmdLine }))
 }
 
 function Invoke-NewProfile($req) {
@@ -686,6 +714,10 @@ function Invoke-Api($req, [string]$path) {
       if ($m -ne 'POST') { return (New-ErrResp 405 'method ไม่รองรับ') }
       return (Invoke-NewProfile $req)
     }
+    '/api/open-settings' {
+      if ($m -ne 'POST') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      return (Invoke-OpenSettings $req)
+    }
     '/api/data' {
       if ($m -ne 'PUT') { return (New-ErrResp 405 'method ไม่รองรับ') }
       $j = Read-BodyJson $req
@@ -695,6 +727,14 @@ function Invoke-Api($req, [string]$path) {
       if ($o.ContainsKey('profiles') -and -not ($o['profiles'] -is [Collections.IDictionary])) { return (New-ErrResp 400 'profiles ต้องเป็น object') }
       if ($o.ContainsKey('tags') -and -not ($o['tags'] -is [Collections.IDictionary])) { return (New-ErrResp 400 'tags ต้องเป็น object') }
       if ($o.ContainsKey('groups') -and ($o['groups'] -is [string] -or -not ($o['groups'] -is [Collections.IList]))) { return (New-ErrResp 400 'groups ต้องเป็น array') }
+      # alias (ชื่อที่แสดงใน WCR Hub · DESIGN §17) = null หรือข้อความ ≤ 80 ตัว
+      if ($o['profiles'] -is [Collections.IDictionary]) {
+        foreach ($pv in $o['profiles'].Values) {
+          if (-not ($pv -is [Collections.IDictionary]) -or -not $pv.ContainsKey('alias')) { continue }
+          $al = $pv['alias']
+          if ($null -ne $al -and (-not ($al -is [string]) -or $al.Length -gt 80)) { return (New-ErrResp 400 'ชื่อที่แสดง (alias) ต้องเป็นข้อความไม่เกิน 80 ตัว หรือ null') }
+        }
+      }
       Write-AtomicText ([IO.Path]::Combine($DataRoot, 'profiles.json')) $j.Text $true
       return (New-JsonResp 200 $script:OkJson)
     }

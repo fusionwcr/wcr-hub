@@ -213,6 +213,17 @@ install.ps1 [-Source <โฟลเดอร์ต้นฉบับ>] [-Uninstal
 - **เปิด/ปิด "เปิดพร้อม Windows" ต้องเห็นง่าย**: ปุ่ม ⚙ มุมขวาบน (แทน/รวมปุ่ม 🎨) → เมนูตั้งค่า: บนสุดเป็น **สวิตช์ เปิดพร้อม Windows** · ธีม ▸ · คีย์ลัด · ออกจาก WCR Hub — และเมนูคลิกขวาที่ถาดมีติ๊กเดียวกัน (สองที่ซิงก์กันผ่าน `{event:'state'}`)
 - ค่า Run: `HKCU\...\Run` ชื่อ `WCR Hub` = `"%WINDIR%\System32\conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "<app>\host\WcrHub.ps1" --background`
 
+## 17. เปลี่ยนชื่อโปรไฟล์ — ฟีเจอร์เพิ่ม (2026-12-16)
+Chrome/Edge เก็บชื่อโปรไฟล์ใน Local State ของตัวเองและเขียนทับเมื่อแก้จากข้างนอกระหว่างรัน → ทำ 2 ทาง
+- **ชื่อที่แสดง (alias) ใน WCR Hub — ทางหลัก:** `profiles.json` → `profiles["chrome|Profile 4"].alias` = ข้อความ ≤ 80 ตัว หรือ `null`/ไม่มี (= ใช้ชื่อใน browser) · server ตรวจตอน `PUT /api/data` (ผิด → 400) · ตั้งเท่ากับชื่อใน browser = เก็บเป็น null
+  - ทุกที่ใช้ alias ก่อน: ชื่อในแถว/ต้นไม้ · ค้นหา (ค้นได้ทั้ง alias และชื่อใน browser) · เรียงตามชื่อ · ตัวอักษรบนวงกลม · "Enter →" · toast · `hub.profiles()` (`name` = alias หรือชื่อ browser · เพิ่ม `browserName`, `alias`)
+  - มี alias → บรรทัดรองในแถว = `ชื่อใน Chrome: <ชื่อจริง>` (แทนชื่อโฟลเดอร์ · มีลิงก์ประจำต่อท้ายด้วย ·)
+  - คลิกชื่อในแถว → แก้ในแถว (เหมือนช่องอีเมล: Enter บันทึก · Esc ยกเลิก · blur บันทึก · ว่าง = ล้าง alias) · ไม่ rebuild tbody ระหว่างพิมพ์ · มุมมองต้นไม้ปิด draggable ของแถวระหว่างแก้
+  - modal ✏️: ช่อง "ชื่อที่แสดง" บนสุด (placeholder = ชื่อใน browser · สร้างจาก app.js) + ลิงก์เล็ก "เปลี่ยนชื่อใน Chrome/Edge ↗"
+- **เปลี่ยนชื่อจริงใน browser — ทางรอง:** `POST /api/open-settings { browser, dir }` → `{ ok, page, direct }` · ตรวจ browser/dir แบบเดียวกับ `/api/open` (§4) · หน้าเป้าหมายเป็นสตริงตายตัวฝั่ง server (`chrome://settings/manageProfile` · `edge://settings/profiles`) ไม่รับ URL จาก client · `-DryRun` คืน `{ dryRun, exe, args }`
+  - ทดลองจริงแล้ว (Chrome 158 / Edge 159 · user-data-dir ชั่วคราว): **ส่ง chrome:// / edge:// ทาง command line ไม่ได้** ทั้งตอนเปิดใหม่และตอน browser รันอยู่ → browser ทิ้ง URL เปิดแท็บใหม่แทน → server เปิดแค่โปรไฟล์ (`direct:false` · สวิตช์ `$script:SettingsOnCmdLine` ไว้เปิดวันที่ browser ยอม)
+  - UI: คัดลอก `page` ลงคลิปบอร์ด + ขั้นตอนใต้ช่องชื่อ ("กด Ctrl+L → Ctrl+V → Enter" หรือ Chrome: รูปโปรไฟล์มุมขวาบน → ✎ / Edge: รูปโปรไฟล์มุมซ้ายบน → จัดการการตั้งค่าโปรไฟล์) + toast สั้น · โหมด host ซ่อนหน้าต่าง (modal ค้างไว้) · กลับมา → รีโหลดตอน focus (§13) ได้ชื่อใหม่ และ modal ที่ค้างอัปเดต placeholder เอง
+
 ## 15. ห้ามทำ (ทุก agent)
 - ห้ามสร้าง/แก้ไฟล์นอกโฟลเดอร์ของตัวเองใน `chrome-hub\` (ยกเว้นโฟลเดอร์ทดสอบใน scratchpad ที่ได้รับ)
 - ห้ามติดตั้งจริงลง `%LOCALAPPDATA%\WCR-Hub` · ห้ามแก้ Chrome/Edge profile จริง · ห้ามปิด process ที่ตัวเองไม่ได้เปิด

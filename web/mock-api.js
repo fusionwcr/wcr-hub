@@ -32,7 +32,7 @@
   var BUILTIN_IDS = THEMES.map(function (t) { return t.id; });
 
   /* ---------- โปรไฟล์ตัวอย่าง (จากม็อคอัพ v3 · 20 Chrome + 3 Edge) ---------- */
-  // d=dir b=browser n=name m=autoEmails t=tags u=urls w=ใช้ล่าสุด c=สี s=ดาว g=กลุ่ม
+  // d=dir b=browser n=name a=alias (ชื่อที่แสดงใน WCR Hub) m=autoEmails t=tags u=urls w=ใช้ล่าสุด c=สี s=ดาว g=กลุ่ม
   var SEED = [
     { d: 'Profile 26', b: 'chrome', n: 'TikTok Center', m: ['creator@example.com'], t: ['TikTok'], u: [], w: 'วันนี้ 13:39', c: '#e11d48', g: 'g-tikt01' },
     { d: 'Profile 13', b: 'chrome', n: 'ร้านขนมบ้านสวน', m: [], t: [], u: [], w: 'วันนี้ 13:34', c: '#ea580c', s: 1, g: 'g-shop01' },
@@ -55,7 +55,7 @@
     { d: 'Default', b: 'chrome', n: 'Chrome ที่บ่งบอกความเป็นคุณ', m: [], t: [], u: [], w: '21/11/26', c: '#6b7280' },
     { d: 'Profile 10', b: 'chrome', n: 'Meta AI เบอร์มือถือ', m: [], t: ['Meta'], u: ['https://www.meta.ai'], w: '03/10/26', c: '#1d4ed8', g: 'g-aiai01' },
     { d: 'Profile 3', b: 'edge', n: 'Profile 3', m: ['edge.user@example.com'], t: [], u: [], w: '02/12/26', c: '#0284c7' },
-    { d: 'Default', b: 'edge', n: 'Profile 1', m: [], t: [], u: [], w: '20/11/26', c: '#0369a1' },
+    { d: 'Default', b: 'edge', n: 'Profile 1', a: 'Edge งานบัญชี', m: [], t: [], u: [], w: '20/11/26', c: '#0369a1' },
     { d: 'Profile 1', b: 'edge', n: 'Profile 2', m: [], t: [], u: [], w: '14/11/26', c: '#0e7490' }
   ];
   var TAGS = { TikTok: '#db2777', Claude: '#c2410c', Adobe: '#dc2626', 'Shopee Affiliate': '#ea580c', Shopee: '#ea580c', HR: '#059669', IT: '#4f46e5', Meta: '#2563eb', 'แอด': '#7c3aed', 'บัญชีสำรอง': '#64748b' };
@@ -105,8 +105,8 @@
   function seedData() {
     var prof = {};
     SEED.forEach(function (p) {
-      if (p.t.length || p.u.length || p.s || p.g) {
-        prof[p.b + '|' + p.d] = { emails: null, tags: p.t.slice(), urls: p.u.slice(), star: !!p.s, group: p.g || null };
+      if (p.t.length || p.u.length || p.s || p.g || p.a) {
+        prof[p.b + '|' + p.d] = { emails: null, tags: p.t.slice(), urls: p.u.slice(), star: !!p.s, group: p.g || null, alias: p.a || null };
       }
     });
     var tags = {}; Object.keys(TAGS).forEach(function (t) { tags[t] = { color: TAGS[t] }; });
@@ -144,6 +144,13 @@
       console.info('[mock] open', body.browser, body.dir, urls.join(' '));
       return { ok: true, dryRun: true };
     }
+    if (method === 'POST' && path === '/api/open-settings') {
+      if (!body || (body.browser !== 'chrome' && body.browser !== 'edge')) fail(400, 'browser ไม่ถูกต้อง');
+      if (!scan().some(function (p) { return p.browser === body.browser && p.dir === body.dir; })) fail(400, 'ไม่พบโปรไฟล์ ' + body.dir);
+      console.info('[mock] open-settings', body.browser, body.dir);
+      // เหมือน server: browser ไม่รับ chrome:// จาก command line → เปิดแค่โปรไฟล์ (direct:false)
+      return { ok: true, dryRun: true, page: body.browser === 'edge' ? 'edge://settings/profiles' : 'chrome://settings/manageProfile', direct: false };
+    }
     if (method === 'POST' && path === '/api/new-profile') {
       if (!body || (body.browser !== 'chrome' && body.browser !== 'edge')) fail(400, 'browser ไม่ถูกต้อง');
       var all = scan(), max = 0;
@@ -154,7 +161,15 @@
       lsSet('extra', extra);
       return { ok: true, key: key, dir: dir };
     }
-    if (method === 'PUT' && path === '/api/data') { if (!body || typeof body !== 'object') fail(400, 'ข้อมูลไม่ถูกต้อง'); lsSet('data', body); return { ok: true }; }
+    if (method === 'PUT' && path === '/api/data') {
+      if (!body || typeof body !== 'object') fail(400, 'ข้อมูลไม่ถูกต้อง');
+      var pr = body.profiles || {};
+      Object.keys(pr).forEach(function (k) {
+        var a = pr[k] && pr[k].alias;
+        if (a != null && (typeof a !== 'string' || a.length > 80)) fail(400, 'ชื่อที่แสดง (alias) ต้องเป็นข้อความไม่เกิน 80 ตัว หรือ null');
+      });
+      lsSet('data', body); return { ok: true };
+    }
     if (method === 'PUT' && path === '/api/settings') { lsSet('settings', body || {}); return { ok: true }; }
     if ((m = /^\/api\/themes\/([^/]+)$/.exec(path))) {
       var id = decodeURIComponent(m[1]);
