@@ -1,6 +1,8 @@
 ﻿<#
   WCR Hub — host\WcrHub.ps1  (Windows PowerShell 5.1 · DESIGN §16 + §16b)
   Floating borderless WebView2 window + tray icon + global hotkey. Runs server\hub.ps1 in host mode.
+  §16c: a real taskbar button (AppUserModelID WCR.Hub, brand\wcr-hub.ico) while shown/minimized · settings.json
+  "afterOpen" = minimize (default) | hide | stay decides what {cmd:'opened'}, the hotkey and focus loss do.
   Replaces WcrHub.exe on PCs with Smart App Control on (unsigned exes are blocked). Same behavior as host\WcrHub.cs.
 
   Start:  conhost.exe --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File <app>\host\WcrHub.ps1 [args]
@@ -106,8 +108,14 @@ Add-Type -Namespace WcrHub -Name Native -ReferencedAssemblies System.Drawing -Me
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(System.Drawing.Point p, uint flags);
 [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr mon, int type, out uint dx, out uint dy);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+[DllImport("shell32.dll")] public static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
 '@
 $N = [WcrHub.Native]
+# Own taskbar group + the window's own icon (not "Windows PowerShell"). Must run before the first window exists.
+$aumidHr = -1; try { $aumidHr = $N::SetCurrentProcessExplicitAppUserModelID('WCR.Hub') } catch { }
+Write-Log ("AppUserModelID WCR.Hub hr=$aumidHr")
 # Per-monitor v2 before any window exists; fall back to system-aware.
 $dpiOk = $false
 try { $dpiOk = $N::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch { }
@@ -129,6 +137,37 @@ $script:SrvUrl = $null; $script:SrvOrigin = $null; $script:Token = $null; $scrip
 $script:LastAutoHide = [DateTime]::MinValue; $script:LowPriority = $false; $script:MemWarned = $false
 $script:HotkeyText = 'Ctrl+Alt+Space'
 $script:Cw = $null
+$script:WasMin = $false; $script:Showing = $false; $script:LastDeact = [DateTime]::MinValue
+
+# ------------------------------------------------------------------ settings.json (shared with the page: it PUTs the whole file)
+# The host reads "hotkey" and "afterOpen" · it writes only "afterOpen" (tray menu / page message), read-modify-write.
+$script:SettingsPath = [IO.Path]::Combine($o.Data, 'settings.json')
+$script:AfterOpenModes = @('minimize', 'hide', 'stay')
+function Read-Settings {
+  try {
+    if (-not [IO.File]::Exists($script:SettingsPath)) { return $null }
+    $d = $script:Js.DeserializeObject([IO.File]::ReadAllText($script:SettingsPath, [Text.Encoding]::UTF8))
+    if ($d -is [Collections.Generic.Dictionary[string, object]]) { return $d }
+  } catch { Write-Log ('settings.json read: ' + $_.Exception.Message) }
+  return $null
+}
+function ConvertTo-AfterOpen($v) { $s = [string]$v; if ($script:AfterOpenModes -contains $s) { return $s }; return 'minimize' }
+function Save-AfterOpen {
+  try {
+    $d = Read-Settings
+    if ($null -eq $d) { $d = [Collections.Generic.Dictionary[string, object]]::new() }
+    if ($d.ContainsKey('afterOpen') -and [string]$d['afterOpen'] -eq $script:AfterOpen) { return }
+    $d['afterOpen'] = $script:AfterOpen
+    $tmp = $script:SettingsPath + '.host.tmp'
+    [IO.File]::WriteAllText($tmp, $script:Js.Serialize($d), [Text.UTF8Encoding]::new($false))
+    if ([IO.File]::Exists($script:SettingsPath)) { [IO.File]::Replace($tmp, $script:SettingsPath, [NullString]::Value) } else { [IO.File]::Move($tmp, $script:SettingsPath) }
+    Write-Log ("settings.json afterOpen=$($script:AfterOpen) saved")
+  } catch { Write-Log ('settings.json save: ' + $_.Exception.Message) }
+}
+$script:AfterOpen = 'minimize'
+$s0 = Read-Settings
+if ($null -ne $s0 -and $s0.ContainsKey('afterOpen')) { $script:AfterOpen = ConvertTo-AfterOpen $s0['afterOpen'] }
+Write-Log ("afterOpen=$($script:AfterOpen)")
 $script:Sync = [hashtable]::Synchronized(@{ ReqTs = [long]0; HotkeyOk = $false; HotkeyErr = 0; Log = $script:LogW })
 
 function Get-MsSinceRequest {
@@ -165,10 +204,10 @@ function Set-Autostart([bool]$on) {
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = 'WCR Hub'
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-$form.ShowInTaskbar = $false
+$form.ShowInTaskbar = $true      # taskbar button while shown or minimized (Hide() removes it) · set before the handle exists
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
-$form.MaximizeBox = $false; $form.MinimizeBox = $false
-$form.TopMost = $true
+$form.MaximizeBox = $false; $form.MinimizeBox = $true
+$form.TopMost = ($script:AfterOpen -eq 'hide')   # "minimize"/"stay": a normal window other apps can cover
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
 $form.BackColor = [System.Drawing.Color]::White
 $icoPath = [IO.Path]::Combine($o.App, 'brand\wcr-hub.ico')
@@ -176,7 +215,6 @@ function Get-HubIcon([int]$size) {
   try { if ([IO.File]::Exists($icoPath)) { return [System.Drawing.Icon]::new($icoPath, $size, $size) } } catch { }
   return [System.Drawing.SystemIcons]::Application
 }
-$form.Icon = Get-HubIcon 32
 
 $web = [Microsoft.Web.WebView2.WinForms.WebView2]::new()
 $web.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -192,11 +230,20 @@ $cp.Language = 'th'
 $web.CreationProperties = $cp
 $form.Controls.Add($web)
 
+# A real app window: taskbar button + Alt+Tab (WS_EX_APPWINDOW, never WS_EX_TOOLWINDOW) ·
+# WS_MINIMIZEBOX | WS_SYSMENU so the taskbar button can minimize/restore it (WinForms gives a borderless form neither,
+# and drops them again when it updates its styles, so Show-Hub re-applies them).
+function Set-AppStyles {
+  $hw = $form.Handle
+  $ex = $N::GetWindowLong($hw, -20); $ex2 = ($ex -band (-bnot 0x80)) -bor 0x40000
+  if ($ex2 -ne $ex) { [void]$N::SetWindowLong($hw, -20, $ex2) }
+  $st = $N::GetWindowLong($hw, -16); $st2 = $st -bor 0x20000 -bor 0x80000
+  if ($st2 -ne $st) { [void]$N::SetWindowLong($hw, -16, $st2) }
+}
 $form.add_HandleCreated({
   try {
     $hw = $form.Handle
-    # no Alt+Tab entry (WS_EX_TOOLWINDOW)
-    $ex = $N::GetWindowLong($hw, -20); [void]$N::SetWindowLong($hw, -20, ($ex -bor 0x80))
+    Set-AppStyles
     # Win11 rounded corners + DWM shadow for the borderless window; Region fallback (no shadow) elsewhere
     $v = 2; $r = $N::DwmSetWindowAttribute($hw, 33, [ref]$v, 4)
     $v = 2; [void]$N::DwmSetWindowAttribute($hw, 2, [ref]$v, 4)
@@ -219,6 +266,9 @@ function Get-DpiAt([System.Drawing.Point]$p) {
   try { $mon = $N::MonitorFromPoint($p, 2); $dx = [uint32]0; $dy = [uint32]0; if ($N::GetDpiForMonitor($mon, 0, [ref]$dx, [ref]$dy) -eq 0) { return [int]$dx } } catch { }
   return 96
 }
+# ICON_BIG at the primary monitor's DPI (taskbar button / Alt+Tab) · WinForms derives ICON_SMALL from the same .ico
+$bigIco = 32; try { $bigIco = [int][Math]::Round(32 * (Get-DpiAt ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Location)) / 96.0) } catch { }
+$form.Icon = Get-HubIcon $bigIco
 function Get-PhysSize([int]$dpi, [System.Drawing.Rectangle]$wa) {
   $w = [int][Math]::Round($script:DipW * $dpi / 96.0); $hh = [int][Math]::Round($script:DipH * $dpi / 96.0)
   return [System.Drawing.Size]::new([Math]::Min($w, $wa.Width - 16), [Math]::Min($hh, $wa.Height - 16))
@@ -444,6 +494,7 @@ function Send-Page([string]$json) {
 function Send-State {
   $d = [Collections.Generic.Dictionary[string, object]]::new()
   $d['event'] = 'state'; $d['autostart'] = [bool](Get-Autostart); $d['hotkey'] = [string]$script:HotkeyText; $d['hotkeyOk'] = [bool]$script:Sync.HotkeyOk
+  $d['afterOpen'] = [string]$script:AfterOpen
   Send-Page ($script:Js.Serialize($d))
 }
 function Set-MemoryLow([bool]$low) {
@@ -524,6 +575,9 @@ function Invoke-PageMessage($e) {
   $cmd = [string](Get-Val $d 'cmd')
   switch ($cmd) {
     'hide' { Hide-Hub 'page' }
+    'minimize' { Minimize-Hub 'page' }
+    'opened' { Invoke-AfterOpen }
+    'afterOpen' { Set-AfterOpen (Get-Val $d 'value') }
     'drag' { Start-NcDrag 2 }   # HTCAPTION
     'size' { Write-Log ('size request ignored (user-resizable window): ' + $e.WebMessageAsJson) }
     'resize' {
@@ -566,16 +620,68 @@ function Show-Hub([string]$reason) {
   if ($script:SrvFailed -or ($null -ne $script:SrvUrl -and -not (Test-ServerAlive))) { $script:PendingShow = $true; Restart-Server; return }
   if (-not $script:NavReady) { $script:PendingShow = $true; return }
   $sw = [Diagnostics.Stopwatch]::StartNew()
-  if (-not $form.Visible) { Move-ToMouseMonitor $false }
-  $t1 = $sw.Elapsed.TotalMilliseconds
-  Set-MemoryLow $false
-  $t2 = $sw.Elapsed.TotalMilliseconds
-  if (-not $form.Visible) { $form.Show() }
-  $t3 = $sw.Elapsed.TotalMilliseconds
-  Set-Foreground
-  [void]$web.Focus()
+  $script:Showing = $true   # Activated/Resize during this call must not re-enter Show-Hub
+  try {
+    $hw = $form.Handle
+    # A minimized window keeps its normal position: only place it when coming back from the tray.
+    if (-not $form.Visible -and -not $N::IsIconic($hw)) { Move-ToMouseMonitor $false }
+    $t1 = $sw.Elapsed.TotalMilliseconds
+    Set-MemoryLow $false
+    $t2 = $sw.Elapsed.TotalMilliseconds
+    if (-not $form.Visible) { $form.Show() }
+    Set-AppStyles
+    if ($N::IsIconic($hw)) { [void]$N::ShowWindow($hw, 9) }   # SW_RESTORE
+    $script:WasMin = $false
+    $t3 = $sw.Elapsed.TotalMilliseconds
+    Set-Foreground
+    [void]$web.Focus()
+  } finally { $script:Showing = $false }
   Send-Page '{"event":"shown"}'
   Write-Log ("shown [$reason] " + (Get-MsSinceRequest) + ' after request (place ' + $t1.ToString('0') + ' · mem ' + ($t2 - $t1).ToString('0') + ' · show ' + ($t3 - $t2).ToString('0') + ' · focus+post ' + ($sw.Elapsed.TotalMilliseconds - $t3).ToString('0') + ' ms)')
+}
+
+# Minimize to the taskbar (the button stays · a taskbar click, the hotkey, the tray or a second launch restores it).
+function Minimize-Hub([string]$reason) {
+  if (-not $form.Visible -or $N::IsIconic($form.Handle)) { return }
+  Write-Log "minimize [$reason]"
+  [void]$N::ShowWindow($form.Handle, 6)   # SW_MINIMIZE (activates the next window)
+  Sync-MinState
+}
+# Track minimized <-> restored whoever caused it (our calls, the taskbar button, Win+D, Aero Shake …).
+function Sync-MinState {
+  if ($script:Quitting -or -not $form.Visible) { return }
+  $min = $N::IsIconic($form.Handle)
+  if ($min -and -not $script:WasMin) {
+    $script:WasMin = $true
+    Send-Page '{"event":"hidden"}'
+    Set-MemoryLow $true
+    Request-Trim
+    Write-Log 'minimized'
+  } elseif (-not $min -and $script:WasMin) {
+    $script:WasMin = $false
+    if (-not $script:Showing) { Set-RequestClock; Show-Hub 'restore' }
+  }
+}
+# Hotkey / tray "toggle off": hide to the tray in "hide" mode, else minimize to the taskbar.
+function Send-Away([string]$reason) { if ($script:AfterOpen -eq 'hide') { Hide-Hub $reason } else { Minimize-Hub $reason } }
+
+# Page sent {cmd:'opened'} after a profile opened: apply settings.json "afterOpen" (pinned = stay).
+function Invoke-AfterOpen {
+  if ($script:Pinned) { Write-Log 'opened (pinned: stay)'; return }
+  switch ($script:AfterOpen) {
+    'hide' { Hide-Hub 'opened' }
+    'stay' { Write-Log 'opened (stay)' }
+    default { Minimize-Hub 'opened' }
+  }
+}
+function Set-AfterOpen($v) {
+  $m = [string]$v
+  if ($script:AfterOpenModes -notcontains $m) { Write-Log ("afterOpen ignored: '$m'"); return }
+  $script:AfterOpen = $m
+  $form.TopMost = ($m -eq 'hide')
+  Write-Log ("afterOpen=$m (TopMost=" + $form.TopMost + ')')
+  Save-AfterOpen
+  Send-State
 }
 
 # Run the show path's code once while hidden (PowerShell compiles a function on first use and P/Invoke stubs are
@@ -603,7 +709,7 @@ function Hide-Hub([string]$reason) {
 $script:TrimTimer = [System.Windows.Forms.Timer]::new(); $script:TrimTimer.Interval = 4000
 $script:TrimTimer.add_Tick({
   $script:TrimTimer.Stop()
-  if ($form.Visible) { return }
+  if ($form.Visible -and -not $N::IsIconic($form.Handle)) { return }
   try {
     $p = [Diagnostics.Process]::GetCurrentProcess(); $before = $p.PrivateMemorySize64; $heap = [GC]::GetTotalMemory($false)
     [System.Runtime.GCSettings]::LargeObjectHeapCompactionMode = [System.Runtime.GCLargeObjectHeapCompactionMode]::CompactOnce
@@ -615,17 +721,23 @@ $script:TrimTimer.add_Tick({
 function Request-Trim { $script:TrimTimer.Stop(); $script:TrimTimer.Start() }
 
 function Switch-Hub([string]$reason) {
-  if ($form.Visible -and $N::GetForegroundWindow() -eq $form.Handle) { Hide-Hub $reason } else { Show-Hub $reason }
+  if ($form.Visible -and -not $N::IsIconic($form.Handle) -and $N::GetForegroundWindow() -eq $form.Handle) { Send-Away $reason } else { Show-Hub $reason }
 }
 
+$form.add_Activated({ if ($script:WasMin) { [void]$form.BeginInvoke([Action]{ try { Sync-MinState } catch { Write-Log ('activated: ' + $_.Exception.Message) } }) } })
+$form.add_Resize({ if (-not $script:Showing -and $form.IsHandleCreated -and $form.Visible) { [void]$form.BeginInvoke([Action]{ try { Sync-MinState } catch { } }) } })
 $form.add_Deactivate({
+  $script:LastDeact = [DateTime]::UtcNow
+  [void]$form.BeginInvoke([Action]{ try { Sync-MinState } catch { } })   # taskbar-button minimize arrives as a deactivate
+  # Only "hide" mode hides on focus loss · "minimize"/"stay" stay a normal window that other apps can cover.
+  if ($script:AfterOpen -ne 'hide') { return }
   if ($script:Quitting -or $script:Pinned -or $script:Modal -or $script:Sizing) { return }
   [void]$form.BeginInvoke([Action]{
     try {
       # Ignore activation moving to our own dialogs (e.g. a WebView2 script dialog owned by this window).
       $fg = $N::GetForegroundWindow()
       if ($fg -eq $form.Handle -or ($fg -ne [IntPtr]::Zero -and $N::GetAncestor($fg, 3) -eq $form.Handle)) { return }
-      if ($script:Pinned -or $script:Modal -or $script:Sizing -or -not $form.Visible) { return }
+      if ($script:AfterOpen -ne 'hide' -or $script:Pinned -or $script:Modal -or $script:Sizing -or -not $form.Visible -or $N::IsIconic($form.Handle)) { return }
       $script:LastAutoHide = [DateTime]::UtcNow
       $fgName = '?'; try { [uint32]$fp = 0; [void]$N::GetWindowThreadProcessId($fg, [ref]$fp); $fgName = [Diagnostics.Process]::GetProcessById([int]$fp).ProcessName } catch { }
       Hide-Hub ('deactivate -> ' + $fgName)
@@ -658,21 +770,27 @@ $miReload = [System.Windows.Forms.ToolStripMenuItem]::new('รีโหลดร
 $miReload.add_Click({ if (-not $script:InitStarted) { Start-Init $false } else { Open-Home } })
 $miAuto = [System.Windows.Forms.ToolStripMenuItem]::new('เปิดพร้อม Windows')
 $miAuto.add_Click({ Set-Autostart (-not (Get-Autostart)); Send-State })
+# "After opening a profile" radio group (persisted to settings.json "afterOpen", synced to the page by {event:'state'})
+$miAfter = [System.Windows.Forms.ToolStripMenuItem]::new('หลังเปิดโปรไฟล์')
+foreach ($pair in @(@('minimize', 'ย่อลงแถบงาน'), @('hide', 'ซ่อนไปที่ถาด'), @('stay', 'ค้างไว้'))) {
+  $mi = [System.Windows.Forms.ToolStripMenuItem]::new($pair[1]); $mi.Tag = $pair[0]
+  $mi.add_Click({ param($s, $e) Set-AfterOpen ([string]$s.Tag) })
+  [void]$miAfter.DropDownItems.Add($mi)
+}
 $miQuit = [System.Windows.Forms.ToolStripMenuItem]::new('ออก')
 $miQuit.add_Click({ Exit-Hub 'menu' })
 [void]$menu.Items.Add($miOpen); [void]$menu.Items.Add($miReload)
-[void]$menu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()); [void]$menu.Items.Add($miAuto)
+[void]$menu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()); [void]$menu.Items.Add($miAuto); [void]$menu.Items.Add($miAfter)
 [void]$menu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new()); [void]$menu.Items.Add($miQuit)
-$menu.add_Opening({ $miAuto.Checked = (Get-Autostart) })
+$menu.add_Opening({
+  $miAuto.Checked = (Get-Autostart)
+  foreach ($mi in $miAfter.DropDownItems) { $mi.Checked = ([string]$mi.Tag -eq $script:AfterOpen) }
+})
 
 # ------------------------------------------------------------------ hotkey + signals (background runspace thread)
 function Read-HotkeySetting {
-  try {
-    $p = [IO.Path]::Combine($o.Data, 'settings.json')
-    if (-not [IO.File]::Exists($p)) { return $null }
-    $d = $script:Js.DeserializeObject([IO.File]::ReadAllText($p, [Text.Encoding]::UTF8))
-    if ($d -is [Collections.Generic.Dictionary[string, object]] -and $d.ContainsKey('hotkey') -and ([string]$d['hotkey']).Length -gt 0) { return [string]$d['hotkey'] }
-  } catch { }
+  $d = Read-Settings
+  if ($null -ne $d -and $d.ContainsKey('hotkey') -and ([string]$d['hotkey']).Length -gt 0) { return [string]$d['hotkey'] }
   return $null
 }
 function ConvertFrom-Hotkey([string]$s) {
@@ -804,8 +922,11 @@ $script:Tray.add_MouseClick({
   param($s, $e)
   if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Left) { return }
   Set-RequestClock
-  if ($form.Visible) { Hide-Hub 'tray' }
-  elseif (([DateTime]::UtcNow - $script:LastAutoHide).TotalMilliseconds -lt 600) { }   # this click just auto-hid us
+  $now = [DateTime]::UtcNow
+  # The press on the tray already took the foreground from us, so "was active" = active now or deactivated just before.
+  $wasActive = ($N::GetForegroundWindow() -eq $form.Handle) -or (($now - $script:LastDeact).TotalMilliseconds -lt 600)
+  if ($form.Visible -and -not $N::IsIconic($form.Handle) -and $wasActive) { Send-Away 'tray' }
+  elseif (-not $form.Visible -and ($now - $script:LastAutoHide).TotalMilliseconds -lt 600) { }   # this click just auto-hid us ("hide" mode)
   else { Show-Hub 'tray' }
 })
 $script:Tray.Visible = $true

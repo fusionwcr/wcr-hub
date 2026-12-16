@@ -29,8 +29,20 @@ short Win32 P/Invoke signatures (`Add-Type -MemberDefinition`) and PowerShell co
 - **Single instance per DataRoot:** the named mutex is `Local\WCRHub.Single` (other DataRoots add a hash suffix). A second launch sets `Local\WCRHub.Show…` and exits (~1 s). `--quit` sets `Local\WCRHub.Quit…`.
 - **Hotkey:** PS 5.1 classes cannot implement `IMessageFilter`, because its method has a `ref` parameter. So a background runspace thread calls `RegisterHotKey(hWnd = 0)` and waits with `MsgWaitForMultipleObjects` on its own message queue and on the show, quit and stop events. When something arrives, it calls `Form.BeginInvoke` and the UI thread handles it. The `.lnk` Hotkey fallback is not needed. The key comes from `settings.json` `"hotkey"`.
 - **Autostart:** the HKCU Run value is `"%WINDIR%\System32\conhost.exe" --headless powershell.exe … -File "<this script>" --background`. It is written with the expanded path and adds any `--app`, `--data`, `--runname`, `--server` and `--gpu` you used.
-- **Page → host messages:** `hide` · `drag` · `resize {edge}` (system move/size loop through `WM_NCLBUTTONDOWN` + HT codes) · `quit` · `autostart {on}` · `pin {on}` · `modal {on}`. `size` is ignored now that the user can resize the window. **Host → page:** `shown` · `hidden` · `state {autostart, hotkey, hotkeyOk}`.
-- **Hide on Deactivate** does not happen while the window is pinned, a modal is open or a move/resize is in progress.
+- **Page → host messages:** `hide` (to the tray) · `minimize` (to the taskbar) · `opened` (a profile was opened: apply `afterOpen`) · `afterOpen {value}` · `drag` · `resize {edge}` (system move/size loop through `WM_NCLBUTTONDOWN` + HT codes) · `quit` · `autostart {on}` · `pin {on}` · `modal {on}`. `size` is ignored now that the user can resize the window. **Host → page:** `shown` (also after a restore from the taskbar) · `hidden` (also when minimized) · `state {autostart, hotkey, hotkeyOk, afterOpen}`.
+- **Taskbar button (§16c):** the window is a normal app window (`ShowInTaskbar`, `WS_EX_APPWINDOW`, `WS_MINIMIZEBOX`, no `WS_EX_TOOLWINDOW`) with `brand\wcr-hub.ico` and its own AppUserModelID `WCR.Hub`, so it gets its own taskbar group. The button exists while the window is shown or minimized. `Hide()` (tray) removes it. Clicking the button minimizes/restores it like any app.
+- **`afterOpen`** in `<DataRoot>\settings.json` (the host reads it at start and writes only this key; the page PUTs the whole file, so it must keep the same value):
+
+  | value | after `{cmd:'opened'}` | hotkey / tray click on the active window | focus loss | TopMost |
+  |---|---|---|---|---|
+  | `minimize` (default) | minimize to the taskbar | minimize | nothing | off |
+  | `hide` | hide to the tray | hide | hide (old behavior) | on |
+  | `stay` | nothing | minimize | nothing | off |
+
+  Pinned (`pin {on}`) = `opened` does nothing. Hotkey / tray / second launch / taskbar click on a minimized, hidden or covered window restore it, bring it to the front and send `shown`. Tray menu: **หลังเปิดโปรไฟล์ ▸** ย่อลงแถบงาน · ซ่อนไปที่ถาด · ค้างไว้.
+- **Hide on Deactivate** (only in `hide` mode) does not happen while the window is pinned, a modal is open or a move/resize is in progress.
+- **Close:** Alt+F4 and the taskbar's "Close window" (`SC_CLOSE`) hide to the tray. Quit is the tray "ออก", `{cmd:'quit'}` or `--quit`.
+- **Known limit:** with no Start-menu shortcut that carries the AppUserModelID, the taskbar names the group "Windows PowerShell 5.1" (the icon and the window title "WCR Hub" are ours). Fixing the name needs `IPropertyStore` (a COM interface, not a short P/Invoke), so it is left out under §16b. For the same reason, "Pin to taskbar" pins PowerShell. Use the Start-menu/desktop shortcut instead.
 - **Window size:** the user can resize the window. The minimum is 720×480 DIPs. The last size (in DIPs) and the position for each monitor are saved in `<DataRoot>\window.json` when a move or resize ends. They are restored on show and clamped to the working area of the monitor under the mouse.
 - **Log:** `<DataRoot>\host.log` is overwritten at each start. It has startup stages with private bytes, the time from request to shown for each part, and a `deactivate -> <process>` line that says which app took the foreground.
 

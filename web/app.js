@@ -18,6 +18,47 @@
   var ID_RE = /^[a-z0-9-]{1,40}$/;
   var isColor = function (c) { return typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c); };
   function hashColor(s) { var h = 0; s = String(s); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return PALETTE[Math.abs(h) % PALETTE.length]; }
+  /* ---- ช่องทางที่รู้จัก → สีแบรนด์ (แก้/เพิ่มได้ที่นี่ที่เดียว) · [ชื่อ, สี, [ชื่อเรียกอื่น…]] · จับคู่ไม่สนตัวพิมพ์เล็ก/ใหญ่ ---- */
+  var CHANNELS = [
+    ['TikTok', '#000000', ['ติ๊กต๊อก', 'ติ๊กตอก', 'tik tok']],
+    ['Shopee', '#ee4d2d', ['ช้อปปี้', 'ช็อปปี้']],
+    ['Shopee Affiliate', '#ee4d2d', ['ช้อปปี้ affiliate']],
+    ['Lazada', '#0f146d', ['ลาซาด้า', 'ลาซาร่า']],
+    ['Facebook', '#0866ff', ['เฟซบุ๊ก', 'เฟสบุ๊ก', 'เฟซบุ๊ค', 'เฟสบุค', 'fb']],
+    ['Meta', '#0081fb', ['เมต้า']],
+    ['Instagram', '#e1306c', ['อินสตาแกรม', 'ไอจี', 'ig']],
+    ['LINE', '#06c755', ['ไลน์', 'line oa', 'ไลน์ oa']],
+    ['YouTube', '#ff0000', ['ยูทูป', 'ยูทูบ']],
+    ['Google', '#4285f4', ['กูเกิล']],
+    ['Gmail', '#ea4335', ['จีเมล']],
+    ['X', '#000000', ['twitter', 'ทวิตเตอร์']],
+    ['Threads', '#000000', ['เธรดส์']],
+    ['CapCut', '#000000', ['แคปคัท']],
+    ['Telegram', '#26a5e4', ['เทเลแกรม']],
+    ['Claude', '#d97757', ['คล็อด']],
+    ['ChatGPT', '#10a37f', ['openai', 'แชทจีพีที']],
+    ['Gemini', '#8e75b2', ['เจมินี']],
+    ['Canva', '#00c4cc', ['แคนวา']],
+    ['Adobe', '#fa0f00', ['อะโดบี']],
+    ['Figma', '#f24e1e', ['ฟิกม่า']],
+    ['Notion', '#000000', ['โนชั่น']],
+    ['Grab', '#00b14f', ['แกร็บ']],
+    ['foodpanda', '#d70f64', ['ฟู้ดแพนด้า']]
+  ];
+  var chKey = function (s) { return String(s).toLowerCase().replace(/\s+/g, ' ').trim(); };
+  var CH_MAP = new Map();
+  CHANNELS.forEach(function (c) { var o = { name: c[0], color: c[1] }; CH_MAP.set(chKey(c[0]), o); (c[2] || []).forEach(function (a) { CH_MAP.set(chKey(a), o); }); });
+  function channelOf(t) { return CH_MAP.get(chKey(t)) || null; }
+  function channelMatches(q) { // ช่องทางที่ชื่อ/ชื่อเรียกอื่นมีคำค้นอยู่ (เฉพาะตอนพิมพ์)
+    var k = chKey(q), out = [];
+    if (!k) return out;
+    CHANNELS.forEach(function (c) {
+      if ([c[0]].concat(c[2] || []).some(function (n) { return chKey(n).indexOf(k) >= 0; })) out.push({ name: c[0], color: c[1] });
+    });
+    return out;
+  }
+  function canonName(t) { var c = channelOf(t); return c ? c.name : t; }   // "ไลน์"/"fb"/"tiktok" → ชื่อมาตรฐาน
+  function defaultTagColor(t) { var c = channelOf(t); return c ? c.color : hashColor(t); }
   function initials(n) { var s = String(n || '').replace(/^[^\p{L}\p{N}]+/u, ''); var c = Array.from(s)[0]; return c ? c.toUpperCase() : '?'; }
   function host(u) { try { return new URL(u).host.replace(/^www\./, ''); } catch (e) { return u; } }
   function uniq(a) { var o = []; a.forEach(function (x) { if (o.indexOf(x) < 0) o.push(x); }); return o; }
@@ -33,7 +74,10 @@
   }
 
   /* ================= state ================= */
-  var DEF_SETTINGS = { theme: 'light', sort: 'last', sortDir: -1, starsFirst: true, browser: 'all', view: 'list' };
+  var DEF_SETTINGS = { theme: 'light', sort: 'last', sortDir: -1, starsFirst: true, browser: 'all', view: 'list', afterOpen: 'minimize' };
+  // หลังเปิดโปรไฟล์ (โหมด host): host อ่านค่านี้เองตอนได้ {cmd:'opened'} · เก็บใน settings.json ด้วย
+  var AFTER_OPEN = [['minimize', 'ย่อลงแถบงาน'], ['hide', 'ซ่อนไปที่ถาด'], ['stay', 'ค้างไว้']];
+  var isAfterOpen = function (v) { return AFTER_OPEN.some(function (x) { return x[0] === v; }); };
   var SORTS = [['last', 'ใช้ล่าสุด', -1], ['name', 'ชื่อ ก→ฮ / A→Z', 1], ['name-desc', 'ชื่อ ฮ→ก / Z→A', -1], ['email', 'อีเมล A→Z', 1], ['tag', 'แท็ก', 1], ['browser', 'เบราว์เซอร์', 1]];
   var S = { settings: null, data: null, themes: [], apps: [], browsers: { chrome: true, edge: true } };
   var P = [], PK = new Map();            // โปรไฟล์ที่รวมข้อมูลผู้ใช้แล้ว
@@ -57,6 +101,7 @@
     if (['all', 'chrome', 'edge'].indexOf(o.browser) < 0) o.browser = 'all';
     o.starsFirst = o.starsFirst !== false;
     if (typeof o.theme !== 'string') o.theme = 'light';
+    if (!isAfterOpen(o.afterOpen)) o.afterOpen = 'minimize';
     return o;
   }
   function normData(d) {
@@ -74,8 +119,8 @@
     if (!o.tags || typeof o.tags !== 'object' || Array.isArray(o.tags)) o.tags = {};
     Object.keys(o.tags).forEach(function (t) {
       var v = o.tags[t];
-      if (!v || typeof v !== 'object') o.tags[t] = { color: hashColor(t) };
-      else if (!isColor(v.color)) v.color = hashColor(t);
+      if (!v || typeof v !== 'object') o.tags[t] = { color: defaultTagColor(t) };
+      else if (!isColor(v.color)) v.color = defaultTagColor(t);
     });
     if (!Array.isArray(o.groups)) o.groups = [];
     var seen = new Set();
@@ -140,7 +185,27 @@
   function gName(id) { return !id || id === '__none' ? 'ไม่มีกลุ่ม' : (G.get(id) || { name: '?' }).name; }
 
   /* ================= profiles ================= */
-  function tagColor(t) { var r = S.data.tags[t]; return r && isColor(r.color) ? r.color : hashColor(t); }
+  // สีที่ตั้งไว้จริง: ทะเบียน → สีช่องทาง → hash
+  function tagRaw(t) { var r = S.data.tags[t]; return r && isColor(r.color) ? r.color : defaultTagColor(t); }
+  // สีสำหรับแสดง: สีมืด/สว่างจัดที่กลืนกับธีม → ผสมกับ --ink ให้มองเห็น
+  var vis = { dark: false, ink: '#000000', key: '' };
+  function mixHex(a, b, w) { // w = สัดส่วนของ b
+    var o = '#'; for (var i = 1; i < 7; i += 2) { var x = parseInt(a.substr(i, 2), 16), y = parseInt(b.substr(i, 2), 16); o += ('0' + Math.round(x + (y - x) * w).toString(16)).slice(-2); }
+    return o;
+  }
+  function shade(c) {
+    var l = lum(c);
+    if (vis.dark && l < 0.2) return mixHex(c, vis.ink, 0.72);
+    if (!vis.dark && l > 0.85) return mixHex(c, vis.ink, 0.6);
+    return c;
+  }
+  function tagColor(t) { return shade(tagRaw(t)); }
+  // วงกลมโปรไฟล์สีอ่อน (เช่น Chrome สีพาสเทล #d3e3fd) → ตัวอักษรเข้ม · สีเข้ม → ตัวขาว
+  function avCls(c) { return lum(c) > 0.62 ? 'av lt' : 'av'; }
+  function paintAv(el, p) {
+    el.className = p.avCls; el.style.background = p.color;
+    el.innerHTML = esc(p.initial) + '<span class="b"><svg><use href="#i-' + (p.browser === 'edge' ? 'edge' : 'chrome') + '"/></svg></span>';
+  }
   function uOf(key, create) {
     var u = S.data.profiles[key];
     if (!u && create) u = S.data.profiles[key] = { emails: null, tags: [], urls: [], star: false, group: null, alias: null };
@@ -160,6 +225,7 @@
       group: u.group && G.has(u.group) ? u.group : null, html: null, hd: null
     };
     p.initial = initials(p.name);
+    p.avCls = avCls(p.color);
     p.whenTxt = fmtWhen(p.lastUsed);
     p.hay = [p.name, alias ? bname : '', p.dir, p.gaiaName].concat(p.emails, p.tags, p.urls).join(' ').toLowerCase();
     return p;
@@ -173,7 +239,18 @@
     P.forEach(function (p) { p.tags.forEach(function (t) { s.add(t); }); });
     return Array.from(s).sort(coll.compare);
   }
-  function registerTag(t) { if (!S.data.tags[t]) S.data.tags[t] = { color: hashColor(t) }; }
+  function registerTag(t) { if (!S.data.tags[t]) S.data.tags[t] = { color: defaultTagColor(t) }; }
+  // ตัวเลือกแท็กตอนพิมพ์: แท็กที่มี + ช่องทางที่รู้จักที่ตรงคำค้น (ยังไม่มีในทะเบียนก็แสดง) · ไม่พิมพ์ = เฉพาะแท็กที่มี
+  function tagChoices(f) {
+    var have = allTags(), fl = f.toLowerCase(), out = have.filter(function (t) { return t.toLowerCase().indexOf(fl) >= 0; });
+    if (!f) return out;
+    var low = new Map(have.map(function (t) { return [t.toLowerCase(), t]; })), seen = new Set(out);
+    channelMatches(f).forEach(function (c) {
+      var n = low.get(c.name.toLowerCase()) || c.name;   // ใช้ชื่อที่มีอยู่แล้วก่อน (กันซ้ำต่างตัวพิมพ์)
+      if (!seen.has(n)) { out.push(n); seen.add(n); }
+    });
+    return out;
+  }
 
   function cmp(a, b) {
     var st = S.settings;
@@ -242,6 +319,11 @@
     var vars = themeVars(t), st = document.documentElement.style;
     Object.keys(vars).forEach(function (k) { if (k !== '--scheme') st.setProperty(k, vars[k]); });
     st.colorScheme = vars['--scheme'];
+    var vk = vars['--scheme'] + (isColor(vars['--ink']) ? vars['--ink'] : '');   // สีแท็กที่มืด/สว่างจัดต้องคำนวณใหม่เมื่อธีมเปลี่ยนมืด↔สว่าง
+    if (vk !== vis.key) {
+      vis.key = vk; vis.dark = vars['--scheme'] === 'dark'; vis.ink = isColor(vars['--ink']) ? vars['--ink'] : (vis.dark ? '#ffffff' : '#000000');
+      if (P.length) { invalidateRows(); if (typeof renderRows === 'function') renderRows(true); }
+    }
     var deco = $('deco');
     if (t.decoration && ID_RE.test(t.decoration)) {
       deco.onerror = function () { deco.hidden = true; };
@@ -283,6 +365,7 @@
         pop = document.createElement('div'); pop.className = 'combo-pop';
         el.appendChild(pop); self.fill(); el.classList.add('open'); self.open = true;
         var on = pop.querySelector('.opt.on'); if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+        if (o.onShow) o.onShow();
       },
       hide: function () { if (pop) { pop.remove(); pop = null; } el.classList.remove('open'); self.open = false; if (o.onClose) o.onClose(); }
     };
@@ -342,12 +425,18 @@
       label: function () { return icon('gear', 'pal'); },
       build: function () {
         var cur = S.settings.theme, curT = themeById(cur);
+        var trashOpt = { raw: '<div class="opt" data-v="__trash">' + icon('trash', 'oic') + '<span class="nm2">ถังขยะโปรไฟล์</span>' +
+          (trashN ? '<span class="trn">' + trashN + '</span>' : '') + '</div>' };
         if (hub.host && setView === 'main') {
+          var ao = S.settings.afterOpen;
           return [
             { raw: '<div class="opt swrow" data-v="__auto" role="switch" aria-checked="' + !!hostState.autostart + '">' + icon('power', 'oic') +
               '<span class="nm2">เปิดพร้อม Windows</span><span class="tgl' + (hostState.autostart ? ' on' : '') + '"></span></div>' },
+            { raw: '<div class="opt segrow" data-v="__ao">' + icon('open', 'oic') + '<span class="nm2">หลังเปิดโปรไฟล์</span><div class="seg" id="ao-seg">' +
+              AFTER_OPEN.map(function (x) { return '<button type="button" data-ao="' + x[0] + '"' + (x[0] === ao ? ' class="on"' : '') + '>' + esc(x[1]) + '</button>'; }).join('') + '</div></div>' },
             { raw: '<div class="opt" data-v="__themes">' + icon('palette', 'oic') + '<span class="nm2">ธีม</span>' +
               (curT ? '<span class="dot" style="background:' + esc((curT.colors || {}).accent || '') + '"></span><span class="cnt">' + esc(curT.name) + '</span>' : '') + icon('tri', 'oic sub-ar') + '</div>' },
+            trashOpt,
             { sep: 1 },
             { raw: '<div class="opt-h hk">คีย์ลัดเปิด/ซ่อน<kbd>' + esc(hostState.hotkey || 'Ctrl+Alt+Space') + '</kbd></div>' },
             { raw: '<div class="opt" data-v="__quit">' + icon('x', 'oic') + '<span class="nm2">ออกจาก WCR Hub</span></div>' }
@@ -361,10 +450,18 @@
         var o = hub.host ? [{ raw: '<div class="opt back" data-v="__back">' + icon('tri', 'oic back-ar') + '<span class="nm2">ธีม</span></div>' }, { sep: 1 }] : [{ h: 'ธีม' }];
         o = o.concat(S.themes.filter(function (t) { return t.builtin; }).map(opt));
         if (mine.length) o = o.concat([{ sep: 1 }, { h: 'ธีมของฉัน / ทีม' }], mine.map(opt));
-        return o.concat([{ sep: 1 }, { v: '__new', t: 'สร้างธีมของฉัน…', pre: '<span class="sw new">+</span>' }]);
+        o = o.concat([{ sep: 1 }, { v: '__new', t: 'สร้างธีมของฉัน…', pre: '<span class="sw new">+</span>' }]);
+        return hub.host ? o : o.concat([{ sep: 1 }, trashOpt]);
       },
+      onShow: function () { refreshTrashN(); },
       onClose: function () { themeAsk = null; setView = 'main'; },
       onPick: function (v, e) {
+        if (v === '__ao') {
+          var ab = e.target.closest('[data-ao]');
+          if (ab) setAfterOpen(ab.dataset.ao, true);
+          return true;
+        }
+        if (v === '__trash') { themeCombo.hide(); openTrash(); return false; }
         var del = e.target.closest('[data-tdel]');
         if (del) { themeAsk = del.dataset.tdel; return true; }
         if (v === '__ask') {
@@ -417,7 +514,7 @@
     var tags = p.tags.map(function (t) { return '<span class="tag" style="--c:' + esc(tagColor(t)) + '">' + esc(t) + '</span>'; }).join('');
     var h = '<tr data-k="' + esc(p.key) + '"' + (tree ? ' draggable="true"' : '') + '>' +
       '<td><button class="star' + (p.star ? ' on' : '') + '" title="ติดดาว (Ctrl+D)">' + (p.star ? '★' : '☆') + '</button></td>' +
-      '<td><div class="who"' + (tree ? ' style="padding-left:' + (depth * 16) + 'px"' : '') + '><div class="av" style="background:' + esc(p.color) + '">' + esc(p.initial) +
+      '<td><div class="who"' + (tree ? ' style="padding-left:' + (depth * 16) + 'px"' : '') + '><div class="' + p.avCls + '" style="background:' + esc(p.color) + '">' + esc(p.initial) +
       '<span class="b ' + (p.browser === 'edge' ? 'be' : 'bc') + '"></span></div>' +
       '<div><div class="nm"><span class="nmt" title="' + esc(p.name) + ' · คลิกเพื่อตั้งชื่อที่แสดง">' + esc(p.name) + '</span></div><div class="sub">' + sub + '</div></div></div></td>' +
       '<td class="em ed-cell" title="คลิกเพื่อแก้อีเมล">' + (em.length ? '<div class="emw"><span class="mail">' + esc(em[0]) + '</span>' +
@@ -635,8 +732,20 @@
     var urls = withUrls ? p.urls.filter(function (u) { return URL_RE.test(u); }).slice(0, 10) : [];
     toast((withUrls ? 'เปิด ' : 'เปิดเปล่า ') + p.name + (urls.length ? ' + ' + urls.map(host).join(', ') : ''));
     return hub.api('POST', '/api/open', { browser: p.browser, dir: p.dir, urls: urls })
-      .then(function (r) { if (hub.host && !pinned) { flushData(); hub.hostPost({ cmd: 'hide' }); } return r; },
+      .then(function (r) { afterOpened(); return r; },
         function (e) { toast('เปิดไม่สำเร็จ: ' + e.message, true); throw e; });
+  }
+  // เปิด browser สำเร็จ (โปรไฟล์ · หน้าเปลี่ยนชื่อ · สร้างโปรไฟล์) → host ทำตาม afterOpen เอง (ย่อ/ซ่อน/ค้าง)
+  // Esc / ✕ = ย่อลงแถบงาน ถ้าเลือก afterOpen = minimize · ไม่งั้นซ่อนไปที่ถาด
+  function hideCmd() { return S.settings && S.settings.afterOpen === 'minimize' ? 'minimize' : 'hide'; }
+  function afterOpened() { if (hub.host) { flushData(); hub.hostPost({ cmd: 'opened' }); } }
+  function setAfterOpen(v, fromUser) {
+    if (!isAfterOpen(v)) return;
+    // โหมด host: host เป็นคนเก็บลง settings.json เอง แล้วตอบ {event:'state', afterOpen} → หน้าเว็บแค่จำค่าไว้ (PUT ทั้งก้อนครั้งถัดไปจะได้ค่าล่าสุด)
+    if (v !== S.settings.afterOpen) { S.settings.afterOpen = v; if (!hub.host) saveSettings(); }
+    if (fromUser) { hub.hostPost({ cmd: 'afterOpen', value: v }); toast('หลังเปิดโปรไฟล์: ' + AFTER_OPEN.filter(function (x) { return x[0] === v; })[0][1]); }
+    if (hub.host) $('hidebtn').title = (v === 'minimize' ? 'ย่อลงแถบงาน (Esc)' : 'ซ่อนไปที่ถาด (Esc)') + ' · เรียกกลับด้วย ' + (hostState.hotkey || 'Ctrl+Alt+Space') + ' หรือไอคอนที่ถาด';
+    if (themeCombo && themeCombo.open) themeCombo.fill();
   }
   function toggleStar(p) {
     patchU(p, { star: !p.star });
@@ -747,8 +856,8 @@
     function cur() { return PK.get(key) || p; }
     function draw() {
       var f = inp.value.trim(), fl = f.toLowerCase(), pp = cur();
-      var all = allTags().filter(function (t) { return t.toLowerCase().indexOf(fl) >= 0; });
-      var exact = f && allTags().some(function (t) { return t.toLowerCase() === fl; });
+      var all = tagChoices(f), cl = canonName(f).toLowerCase();
+      var exact = f && all.some(function (t) { var l = t.toLowerCase(); return l === fl || l === cl; });
       tagPop.querySelector('.tp-list').innerHTML = all.map(function (t) {
         return '<div class="opt' + (pp.tags.indexOf(t) >= 0 ? ' on' : '') + '" data-v="' + esc(t) + '">' + CHK + '<span class="dot" style="background:' + esc(tagColor(t)) + '"></span><span class="nm2">' + esc(t) + '</span></div>';
       }).join('') + (f && !exact ? '<div class="opt newt" data-new="' + esc(f) + '">＋ สร้างแท็ก "' + esc(f) + '"</div>' : '') +
@@ -766,7 +875,7 @@
       e.stopPropagation();
       if (e.key === 'Escape') { closeTagPop(); return; }
       if (e.key === 'Enter' && inp.value.trim()) {
-        var v = inp.value.trim(), hit = allTags().filter(function (t) { return t.toLowerCase() === v.toLowerCase(); })[0];
+        var v = canonName(inp.value.trim()), hit = allTags().filter(function (t) { return t.toLowerCase() === v.toLowerCase(); })[0];
         var pp = cur();
         if (hit) { if (pp.tags.indexOf(hit) < 0) toggle(hit); } else toggle(v, true);
         inp.value = ''; draw();
@@ -776,7 +885,9 @@
     tagPop.addEventListener('click', function (e) {
       e.stopPropagation();
       var o = e.target.closest('.opt'); if (!o || (!o.dataset.v && !o.dataset.new)) return;
-      if (o.dataset.new) toggle(o.dataset.new, true); else toggle(o.dataset.v);
+      if (o.dataset.new) toggle(canonName(o.dataset.new), true);
+      else if (!S.data.tags[o.dataset.v] && channelOf(o.dataset.v)) toggle(o.dataset.v, true); // ช่องทางที่ยังไม่มีในทะเบียน → สร้างพร้อมสีแบรนด์
+      else toggle(o.dataset.v);
       inp.value = ''; draw(); inp.focus();
     });
   }
@@ -944,10 +1055,13 @@
     if (k === 'Escape' && combos.some(function (c) { return c.open; })) { closeCombos(); return; }
     var m = anyModal();
     if (m) {
-      if (k === 'Escape') { if (m.id === 'te-scrim') closeThemeEditor(false); else if (m.id === 'tm-scrim') closeTagManager(); else closeModal(); }
+      if (k === 'Escape') {
+        if (m.id === 'te-scrim') closeThemeEditor(false); else if (m.id === 'tm-scrim') closeTagManager();
+        else if (m.id === 'dl-scrim') closeDelete(); else if (m.id === 'tr-scrim') closeTrash(); else closeModal();
+      }
       return;
     }
-    if (k === 'Escape' && hub.host && curTab !== 'hub') { hub.hostPost({ cmd: 'hide' }); return; }
+    if (k === 'Escape' && hub.host && curTab !== 'hub') { hub.hostPost({ cmd: hideCmd() }); return; }
     if (curTab !== 'hub' || !ready) return;
     if (ctrl && (k === 'k' || k === 'K' || k === 'f' || k === 'F')) { e.preventDefault(); qEl.focus(); qEl.select(); return; }
     var t = e.target, inText = t !== qEl && t.matches && t.matches('input,textarea,select,[contenteditable]');
@@ -960,7 +1074,7 @@
     else if (k === 'Enter') { if (t.tagName === 'BUTTON') return; if (p) { e.preventDefault(); openProfile(p, !e.shiftKey); } }
     else if (k === 'F2') { e.preventDefault(); if (p) openModal(p); }
     else if (ctrl && (k === 'd' || k === 'D')) { e.preventDefault(); if (p) toggleStar(p); }
-    else if (k === 'Escape') { if (qEl.value) { qEl.value = ''; onQuery(); } else if (hub.host) { flushData(); hub.hostPost({ cmd: 'hide' }); } }
+    else if (k === 'Escape') { if (qEl.value) { qEl.value = ''; onQuery(); } else if (hub.host) { flushData(); hub.hostPost({ cmd: hideCmd() }); } }
     else if ((k === 'ArrowLeft' || k === 'ArrowRight') && S.settings.view === 'tree' && !(t === qEl && qEl.value)) {
       e.preventDefault(); treeKey(k === 'ArrowLeft');
     }
@@ -1018,19 +1132,23 @@
     $('m-mhint').innerHTML = draft.custom
       ? 'ตั้งเอง · <a data-auto>ใช้อีเมลอัตโนมัติ</a>' + (auto.length ? ' (' + esc(auto.join(', ')) + ')' : '')
       : 'ดึงจากบัญชีที่ล็อกอินในโปรไฟล์นี้ให้อัตโนมัติ · เพิ่ม/ลบเองได้';
-    var sug = allTags().filter(function (t) { return draft.tags.indexOf(t) < 0; });
-    $('m-sugg').innerHTML = sug.length ? '<span class="sub" style="align-self:center">แนะนำ:</span>' + sug.map(function (t) { return '<span class="tag" data-t="' + esc(t) + '" style="--c:' + esc(tagColor(t)) + '">+ ' + esc(t) + '</span>'; }).join('') : '';
+    drawSugg();
     $('m-urls').innerHTML = draft.urls.map(function (u, i) {
       return '<div class="url"><span class="fav"></span><input value="' + esc(u) + '" data-i="' + i + '" placeholder="https://…"><button class="rm" data-i="' + i + '" title="ลบ">×</button></div>';
     }).join('') || '<div class="sub">ยังไม่มีลิงก์ · กด Enter จะเปิดโปรไฟล์เปล่า</div>';
     mgCombo.setLabel();
   }
+  // แนะนำแท็ก: ช่องว่าง = เฉพาะแท็กที่มีอยู่ · พิมพ์ = กรอง + ช่องทางที่รู้จักที่ตรงคำค้น (รวมชื่อไทย)
+  function drawSugg() {
+    var v = $('m-tags').querySelector('input').value.trim();
+    var sug = tagChoices(v).filter(function (t) { return draft.tags.indexOf(t) < 0; });
+    $('m-sugg').innerHTML = sug.length ? '<span class="sub" style="align-self:center">แนะนำ:</span>' + sug.map(function (t) { return '<span class="tag" data-t="' + esc(t) + '" style="--c:' + esc(tagColor(t)) + '">+ ' + esc(t) + '</span>'; }).join('') : '';
+  }
   function openModal(p) {
     closeFloating(); closeCombos();
     editing = p;
     draft = { emails: p.emails.slice(), custom: p.customEmails, tags: p.tags.slice(), urls: p.urls.slice(), group: p.group };
-    var av = $('m-av'); av.style.background = p.color;
-    av.innerHTML = esc(p.initial) + '<span class="b"><svg><use href="#i-' + (p.browser === 'edge' ? 'edge' : 'chrome') + '"/></svg></span>';
+    paintAv($('m-av'), p);
     $('m-name').textContent = p.name; $('m-name').title = p.name;
     $('m-alias').value = p.alias || ''; $('m-alias').placeholder = p.bname;
     $('m-ren').textContent = 'เปลี่ยนชื่อใน ' + brName(p) + ' ↗';
@@ -1070,8 +1188,8 @@
         : 'ในหน้าต่าง ' + bn + ' ที่เพิ่งเปิด กด Ctrl+L → Ctrl+V → Enter (คัดลอกลิงก์ให้แล้ว) · ' + RENAME_HOW[p.browser];
       h.hidden = false;
       toast('เปิด ' + bn + ' แล้ว' + (direct ? '' : ' · คัดลอกลิงก์หน้าเปลี่ยนชื่อให้แล้ว'));
-      // โหมด host: หลบให้เห็นหน้าต่าง browser (modal ค้างไว้ · กลับมาแล้วรีโหลดชื่อเอง)
-      if (hub.host && !pinned) { flushData(); hub.hostPost({ cmd: 'hide' }); }
+      // โหมด host: หลบให้เห็นหน้าต่าง browser ตาม afterOpen (modal ค้างไว้ · กลับมาแล้วรีโหลดชื่อเอง)
+      afterOpened();
     }, function (e) { toast('เปิด ' + brName(p) + ' ไม่สำเร็จ: ' + e.message, true); })
       .then(function () { a.classList.remove('busy'); });
   }
@@ -1081,7 +1199,7 @@
     syncUrls();
     var mi = $('m-mails').querySelector('input'), ti = $('m-tags').querySelector('input');
     if (mi.value.trim()) { draft.emails.push(mi.value.trim()); draft.custom = true; }
-    if (ti.value.trim()) draft.tags.push(ti.value.trim());
+    if (ti.value.trim()) draft.tags.push(canonName(ti.value.trim()));
     var urls = draft.urls.map(normUrl).filter(Boolean);
     var bad = urls.filter(function (u) { return !URL_RE.test(u); });
     if (bad.length) { toast('ลิงก์ไม่ถูกต้อง: ' + bad[0], true); return; }
@@ -1110,11 +1228,12 @@
       else if (e.key === 'Backspace' && !e.target.value && draft.emails.length) { draft.emails.pop(); draft.custom = true; drawModal(); }
       else if (e.key === 'Enter' && e.ctrlKey) saveModal();
     });
+    $('m-tags').querySelector('input').addEventListener('input', drawSugg);
     $('m-tags').querySelector('input').addEventListener('keydown', function (e) {
       var v = e.target.value.trim();
       if (e.key === 'Enter' && v) {
         e.preventDefault(); e.stopPropagation();
-        var hit = allTags().filter(function (t) { return t.toLowerCase() === v.toLowerCase(); })[0] || v;
+        var cv = canonName(v), hit = allTags().filter(function (t) { return t.toLowerCase() === cv.toLowerCase(); })[0] || cv;
         if (draft.tags.indexOf(hit) < 0) draft.tags.push(hit);
         e.target.value = ''; drawModal();
       } else if (e.key === 'Backspace' && !e.target.value && draft.tags.length) { draft.tags.pop(); drawModal(); }
@@ -1136,17 +1255,24 @@
   function drawTagManager() {
     var tags = allTags();
     $('tm-list').innerHTML = tags.map(function (t) {
-      var n = tagCount(t), c = tagColor(t);
+      var n = tagCount(t), c = tagColor(t), raw = tagRaw(t), ch = channelOf(t);
+      var brand = ch && ch.color.toLowerCase() !== raw.toLowerCase()
+        ? '<button class="ic pal" data-brand="' + esc(t) + '" title="ใช้สีของ ' + esc(ch.name) + '">' + icon('palette') + '</button>' : '';
       if (tmConfirm === t) return '<div class="tm-row confirm"><span class="dot" style="background:' + esc(c) + '"></span><span class="ask">ลบ <b>' + esc(t) + '</b>' + (n ? ' ออกจาก ' + n + ' โปรไฟล์' : '') + '?</span><button class="btn sm" data-no>ยกเลิก</button><button class="btn danger sm" data-yes="' + esc(t) + '">ลบ</button></div>';
-      return '<div class="tm-row"><label class="tm-dot" style="background:' + esc(c) + '" title="เปลี่ยนสี"><input type="color" value="' + esc(c) + '" data-t="' + esc(t) + '"></label>' +
-        '<input class="tm-name" value="' + esc(t) + '" data-t="' + esc(t) + '"><span class="cnt">' + n + ' โปรไฟล์</span>' +
+      return '<div class="tm-row"><label class="tm-dot" style="background:' + esc(c) + '" title="เปลี่ยนสี"><input type="color" value="' + esc(raw) + '" data-t="' + esc(t) + '"></label>' +
+        '<input class="tm-name" value="' + esc(t) + '" data-t="' + esc(t) + '"><span class="cnt">' + n + ' โปรไฟล์</span>' + brand +
         '<button class="ic del" data-del="' + esc(t) + '" title="ลบแท็ก">' + icon('trash') + '</button></div>';
     }).join('') || '<div class="tm-empty">ยังไม่มีแท็ก</div>';
   }
+  // สีเริ่มต้นของช่อง "แท็กใหม่": ชื่อตรงช่องทางที่รู้จัก → สีแบรนด์ · ไม่ตรง → วนสีจาก PALETTE
+  var tmTouched = false;   // ผู้ใช้เลือกสีในช่องแท็กใหม่เองแล้ว → ไม่ทับด้วยสีช่องทาง
+  function newTagColor(name) {
+    var ch = name && channelOf(name), c = ch ? ch.color : PALETTE[Object.keys(S.data.tags).length % PALETTE.length];
+    $('tm-newc').value = c; $('tm-newdot').style.background = shade(c);
+  }
   function openTagManager() {
     closeFloating(); tmConfirm = null; tmMsg(''); $('tm-new').value = '';
-    var c = PALETTE[Object.keys(S.data.tags).length % PALETTE.length];
-    $('tm-newc').value = c; $('tm-newdot').style.background = c;
+    tmTouched = false; newTagColor('');
     drawTagManager(); $('tm-scrim').classList.add('open');
     setTimeout(function () { $('tm-new').focus(); }, 30);
   }
@@ -1157,7 +1283,7 @@
       if (u.tags.indexOf(oldT) >= 0) u.tags = uniq(u.tags.map(function (x) { return x === oldT ? newT : x; }));
     });
     var reg = S.data.tags;
-    if (!reg[newT]) reg[newT] = { color: tagColor(oldT) };
+    if (!reg[newT]) reg[newT] = { color: tagRaw(oldT) };
     delete reg[oldT];
     if (tagF === oldT) tagF = newT;
     remergeAll(); saveData();
@@ -1176,11 +1302,12 @@
     renameTag(oldT, newT); drawTagManager(); toast('เปลี่ยนชื่อ ' + oldT + ' → ' + newT);
   }
   function addTag() {
-    var v = $('tm-new').value.trim(); if (!v) return;
+    var v = canonName($('tm-new').value.trim()); if (!v) return;
+    if (!tmTouched && channelOf(v)) newTagColor(v);
     if (allTags().some(function (t) { return t.toLowerCase() === v.toLowerCase(); })) { tmMsg('<span>มีแท็ก <b>' + esc(v) + '</b> อยู่แล้ว</span>'); setTimeout(function () { tmMsg(''); }, 1800); return; }
     S.data.tags[v] = { color: $('tm-newc').value }; saveData();
     $('tm-new').value = '';
-    var c = PALETTE[Object.keys(S.data.tags).length % PALETTE.length]; $('tm-newc').value = c; $('tm-newdot').style.background = c;
+    tmTouched = false; newTagColor('');
     drawTagManager(); toast('เพิ่มแท็ก ' + v);
   }
   function bindTagManager() {
@@ -1201,10 +1328,12 @@
       if (e.target.type !== 'color') return;
       var t = e.target.dataset.t;
       S.data.tags[t] = { color: e.target.value };
-      e.target.parentElement.style.background = e.target.value;
+      e.target.parentElement.style.background = shade(e.target.value);
       saveData();
     });
     list.addEventListener('click', function (e) {
+      var br = e.target.closest('[data-brand]');
+      if (br) { var bt = br.dataset.brand, bc = channelOf(bt); if (bc) { S.data.tags[bt] = { color: bc.color }; saveData(); invalidateRows(); drawTagManager(); toast('ใช้สีของ ' + bc.name + ' แล้ว'); } return; }
       var d = e.target.closest('[data-del]'); if (d) { tmConfirm = d.dataset.del; drawTagManager(); return; }
       if (e.target.closest('[data-no]')) { tmConfirm = null; drawTagManager(); return; }
       var y = e.target.closest('[data-yes]');
@@ -1215,7 +1344,8 @@
         tmConfirm = null; remergeAll(); saveData(); drawTagManager(); toast('ลบแท็ก ' + t + ' แล้ว');
       }
     });
-    $('tm-newc').addEventListener('input', function (e) { $('tm-newdot').style.background = e.target.value; });
+    $('tm-newc').addEventListener('input', function (e) { tmTouched = true; $('tm-newdot').style.background = shade(e.target.value); });
+    $('tm-new').addEventListener('input', function (e) { if (!tmTouched) newTagColor(e.target.value.trim()); });
     $('tm-addbtn').onclick = addTag;
     $('tm-new').addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Enter') addTag(); if (e.key === 'Escape') closeTagManager(); });
     $('tm-x').onclick = closeTagManager; $('tm-done').onclick = closeTagManager;
@@ -1279,32 +1409,219 @@
   }
 
   /* ================= สร้างโปรไฟล์ใหม่ (popover) ================= */
-  var npGroup = null;
+  // ทางหลัก (ข้อ 18): ตั้งชื่อ (+สี) ใน WCR Hub → server เขียน Preferences ให้ก่อน → browser เปิดมาพร้อมชื่อนั้น ไม่มี "คนที่ 1"
+  // ทางรอง (Chrome เท่านั้น): หน้า "Who's using Chrome?" ของ Chrome เอง → กด Add แล้วตั้งชื่อ/ธีมที่นั่น
+  var NP_COLORS = ['#2563eb', '#0891b2', '#059669', '#65a30d', '#d97706', '#ea580c', '#dc2626', '#db2777', '#7c3aed', '#475569'];
+  var npGroup = null, npBrowser = 'chrome', npColor = null, npBusy = false, pickerOff = false;
+  function npDraw() {
+    $('np-seg').querySelectorAll('button').forEach(function (b) {
+      var ok = S.browsers[b.dataset.b] !== false;
+      b.disabled = !ok; b.classList.toggle('on', b.dataset.b === npBrowser);
+      b.title = ok ? 'สร้างใน ' + (b.dataset.b === 'edge' ? 'Edge' : 'Chrome') : 'ไม่ได้ติดตั้งในเครื่องนี้';
+    });
+    $('np-cols').innerHTML = '<button type="button" class="np-c none' + (npColor ? '' : ' on') + '" data-c="" title="ไม่เลือกสี (สีเริ่มต้นของ browser)">' + icon('x') + '</button>' +
+      NP_COLORS.map(function (c) { return '<button type="button" class="np-c' + (npColor === c ? ' on' : '') + '" data-c="' + c + '" style="background:' + c + '" title="' + c + '"></button>'; }).join('');
+    $('np-pick').hidden = npBrowser !== 'chrome' || pickerOff;
+    $('np').classList.toggle('busy', npBusy);
+    npCombo.setLabel();
+  }
   function openNP() {
     closeCombos(); closeTagPop();
     var np = $('np'), r = $('newprof').getBoundingClientRect();
-    np.querySelectorAll('.np-b').forEach(function (b) {
-      var ok = S.browsers[b.dataset.b] !== false;
-      b.disabled = !ok; b.title = ok ? 'สร้างโปรไฟล์ใหม่ใน ' + (b.dataset.b === 'edge' ? 'Edge' : 'Chrome') : 'ไม่ได้ติดตั้งในเครื่องนี้';
-      b.classList.remove('busy');
-    });
-    npCombo.setLabel();
+    // browser เริ่มต้น: ตามตัวกรองที่เลือกอยู่ (ถ้าติดตั้ง) ไม่งั้น Chrome → Edge
+    var pref = S.settings.browser === 'edge' ? 'edge' : 'chrome';
+    npBrowser = S.browsers[pref] !== false ? pref : (S.browsers.chrome !== false ? 'chrome' : 'edge');
+    npColor = null; npBusy = false; $('np-name').value = '';
+    npDraw();
     np.hidden = false;
     np.style.top = (r.bottom + 6) + 'px';
     np.style.left = Math.max(8, Math.min(r.right - np.offsetWidth, window.innerWidth - np.offsetWidth - 8)) + 'px';
     $('newprof').classList.add('on');
+    setTimeout(function () { $('np-name').focus(); }, 0);
   }
   function closeNP() { var np = $('np'); if (np.hidden) return; np.hidden = true; npCombo.hide(); $('newprof').classList.remove('on'); }
-  function createProfile(btn) {
-    var b = btn.dataset.b; btn.classList.add('busy');
-    hub.api('POST', '/api/new-profile', { browser: b }).then(function (r) {
+  // หลังสร้าง: browser เขียน Local State ช้ากว่าการเปิดหน้าต่างนิดหน่อย → รีโหลดตามเอง 2 ครั้ง (นอกเหนือจากรีโหลดตอน focus)
+  function reloadSoon() { [2500, 7000].forEach(function (ms) { setTimeout(function () { if (pendingNew) reload(false); }, ms); }); }
+  function createProfile() {
+    if (npBusy) return;
+    var name = $('np-name').value.trim();
+    if (!name) { toast('ตั้งชื่อโปรไฟล์ก่อน', true); $('np-name').focus(); return; }
+    if (/[\u0000-\u001f\u007f]/.test(name)) { toast('ชื่อมีอักขระที่ใช้ไม่ได้', true); return; }
+    var body = { browser: npBrowser, name: name.slice(0, 60) };
+    if (npColor) body.color = npColor;
+    npBusy = true; npDraw();
+    hub.api('POST', '/api/new-profile', body).then(function (r) {
       if (r && r.key) {
         if (npGroup) { uOf(r.key, true).group = npGroup; saveData(); }
         pendingNew = r.key;
       }
-      closeNP();
-      toast('เปิดหน้าสร้างโปรไฟล์แล้ว · ตั้งชื่อเสร็จกลับมาที่นี่ได้เลย');
-    }).catch(function (e) { btn.classList.remove('busy'); toast('สร้างโปรไฟล์ไม่สำเร็จ: ' + e.message, true); });
+      npBusy = false; closeNP();
+      toast('สร้าง "' + body.name + '" แล้ว · เปิดหน้าต่างใหม่ใน ' + (body.browser === 'edge' ? 'Edge' : 'Chrome') + ' ให้', false, 2600);
+      afterOpened(); reloadSoon();
+    }).catch(function (e) { npBusy = false; npDraw(); toast('สร้างโปรไฟล์ไม่สำเร็จ: ' + e.message, true); });
+  }
+  function openChromePicker() {
+    if (npBusy) return;
+    npBusy = true; npDraw();
+    hub.api('POST', '/api/new-profile', { browser: 'chrome', mode: 'picker' }).then(function () {
+      npBusy = false; closeNP();
+      toast('เปิดหน้าโปรไฟล์ของ Chrome แล้ว · กด Add → ตั้งชื่อ/ธีม แล้วกลับมาที่นี่', false, 4000);
+      afterOpened();
+    }).catch(function (e) {
+      npBusy = false;
+      if (e.status === 409) pickerOff = true;   // Chrome ปิด "Show on startup" → ใช้แบบตั้งชื่อใน WCR Hub แทน
+      npDraw(); toast(e.message, true, 4500);
+    });
+  }
+  function bindNP() {
+    $('np-seg').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b && !b.disabled) { npBrowser = b.dataset.b; npDraw(); $('np-name').focus(); } });
+    $('np-cols').addEventListener('click', function (e) { var b = e.target.closest('.np-c'); if (b) { npColor = b.dataset.c || null; npDraw(); $('np-name').focus(); } });
+    $('np-name').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); createProfile(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNP(); }
+    });
+    $('np-go').onclick = createProfile;
+    $('np-pick').addEventListener('click', openChromePicker);
+    $('np-pick').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openChromePicker(); } });
+  }
+
+  /* ================= ลบ / กู้คืนโปรไฟล์ (ข้อ 18) ================= */
+  // browser ถือ Local State ไว้ตอนรัน → server ยอมลบ/กู้เฉพาะตอน browser นั้นปิดสนิท · หน้าเว็บเช็คสดทุก 2 วิ เฉพาะตอน modal เปิด
+  var del = null, delPoll = 0, trashN = 0, trashItems = null;
+  var RUN_NOTE = {
+    chrome: 'ปิด Chrome ทุกหน้าต่างก่อน แล้วกดลบอีกครั้ง (รวมไอคอน Chrome ที่ถาดมุมขวาล่าง)',
+    edge: 'ปิด Edge ทุกหน้าต่างก่อน แล้วกดลบอีกครั้ง · Edge อาจค้างเบื้องหลัง: ปิด "Startup boost" หรือออกจาก Edge จากไอคอนที่ถาด'
+  };
+  function openDelete(p) {
+    closeModal(); closeFloating(); closeCombos();
+    del = { p: p, running: null, busy: false, isDef: p.dir === 'Default' };
+    paintAv($('dl-av'), p);
+    $('dl-name').textContent = 'ลบโปรไฟล์ "' + p.name + '"?';
+    $('dl-sub').textContent = brName(p) + ' · ' + p.dir + (p.alias ? ' · ชื่อใน ' + brName(p) + ': ' + p.bname : '');
+    $('dl-what').textContent = 'ประวัติ · รหัสผ่าน · ส่วนขยายของโปรไฟล์นี้จะหายจาก ' + brName(p) + ' จนกว่าจะกู้คืน';
+    $('dl-def').hidden = !del.isDef; $('dl-force').checked = false;
+    $('dl-deft').textContent = 'นี่คือโปรไฟล์หลัก (Default) ของ ' + brName(p) + ' — มักเก็บข้อมูลเดิมไว้มากที่สุด';
+    $('dl-runt').textContent = RUN_NOTE[p.browser];
+    drawDelete();
+    $('dl-scrim').classList.add('open');
+    checkRunning();
+    clearInterval(delPoll); delPoll = setInterval(checkRunning, 2000);
+    setTimeout(function () { $('dl-cancel').focus(); }, 30);
+  }
+  function drawDelete() {
+    if (!del) return;
+    var run = del.running === true;
+    $('dl-run').hidden = !run;
+    var st = $('dl-st');
+    st.textContent = del.busy ? 'กำลังลบ…' : del.running === null ? 'กำลังตรวจว่า ' + brName(del.p) + ' ปิดอยู่ไหม…' : run ? 'รอ ' + brName(del.p) + ' ปิด…' : '';
+    st.classList.toggle('live', run && !del.busy);
+    $('dl-go').disabled = del.busy || del.running !== false || (del.isDef && !$('dl-force').checked);
+  }
+  function checkRunning() {
+    if (!del || del.busy) return;
+    var d = del;
+    hub.api('GET', '/api/browser-running?browser=' + d.p.browser).then(function (r) {
+      if (del !== d || d.busy) return;
+      d.running = !!(r && r.running); drawDelete();
+    }, function () { if (del === d) { d.running = false; drawDelete(); } });   // เช็คไม่ได้ → ให้ server ตัดสินตอนกดลบ
+  }
+  function closeDelete() { clearInterval(delPoll); delPoll = 0; del = null; $('dl-scrim').classList.remove('open'); }
+  function doDelete() {
+    if (!del || del.busy || $('dl-go').disabled) return;
+    var d = del, p = d.p, key = p.key;
+    d.busy = true; drawDelete();
+    var body = { browser: p.browser, dir: p.dir };
+    if (d.isDef) body.force = true;
+    // ส่งข้อมูลที่ค้างก่อน (server เก็บโน้ตของโปรไฟล์นี้ไว้ในถังขยะ) แล้วค่อยลบ
+    flushData().then(function () { return hub.api('POST', '/api/delete-profile', body); }).then(function (r) {
+      // ทิ้งโน้ตในหน่วยความจำก่อน PUT ครั้งถัดไป (ไม่งั้นจะเขียนกลับลง profiles.json)
+      delete S.data.profiles[key];
+      dropProfile(key);
+      closeDelete();
+      trashN++;
+      var tid = r && r.trashId;
+      toast('ลบ "' + p.name + '" แล้ว · อยู่ในถังขยะ 30 วัน', false, 10000, tid ? { label: 'เลิกทำ', fn: function () { restoreProfile(tid, p.name); } } : null);
+    }).catch(function (e) {
+      if (del !== d) return;
+      d.busy = false;
+      if (e.status === 409) { d.running = true; drawDelete(); return; }
+      drawDelete(); toast('ลบไม่สำเร็จ: ' + e.message, true, 4000);
+    });
+  }
+  // เอาโปรไฟล์ออกจากรายการทันที (ไม่ต้องรอรีโหลด)
+  function dropProfile(key) {
+    var raw = P.filter(function (x) { return x.key !== key; }).map(function (x) { return x.raw; });
+    rebuildAll(raw); rawSig = JSON.stringify(raw);
+    if (selKey === key) selKey = null;
+    renderAll(); hub.emit('profiles');
+  }
+  // กู้คืน → server ใส่โน้ตกลับลง profiles.json เอง → โหลดข้อมูลชุดใหม่จาก server (กันหน้าเว็บเขียนทับด้วยข้อมูลเก่า)
+  function restoreProfile(tid, name, onFail) {
+    return flushData().then(function () { return hub.api('POST', '/api/restore-profile', { trashId: tid }); }).then(function (r) {
+      trashN = Math.max(0, trashN - 1);
+      return hub.boot().then(function (b) {
+        S.data = normData(b.data); reindexGroups();
+        var raw = normRaw(b.profiles); rawSig = JSON.stringify(raw); rebuildAll(raw);
+        var key = r && r.key;
+        if (key && PK.has(key)) { flash([key]); revealKey(key); selKey = key; }
+        renderAll();
+        if (key && PK.has(key)) ensureVisible(key);
+        hub.emit('profiles');
+        toast('กู้คืน "' + name + '" แล้ว');
+        return r;
+      });
+    }).catch(function (e) {
+      if (onFail) return onFail(e);
+      toast(e.status === 409 ? e.message + ' · แล้วกู้คืนจาก ⚙ → ถังขยะโปรไฟล์' : 'กู้คืนไม่สำเร็จ: ' + e.message, true, 5000);
+    });
+  }
+  function refreshTrashN() {
+    hub.api('GET', '/api/trash').then(function (r) {
+      var items = (r && Array.isArray(r.items)) ? r.items : [];
+      trashItems = items;
+      if (items.length !== trashN) { trashN = items.length; if (themeCombo.open) themeCombo.fill(); }
+    }, function () {});
+  }
+  function openTrash() {
+    closeFloating(); closeCombos();
+    $('tr-list').innerHTML = '<div class="tr-empty">กำลังโหลด…</div>';
+    $('tr-scrim').classList.add('open');
+    hub.api('GET', '/api/trash').then(function (r) {
+      trashItems = (r && Array.isArray(r.items)) ? r.items : []; trashN = trashItems.length; drawTrash();
+    }, function (e) { $('tr-list').innerHTML = '<div class="tr-empty">โหลดไม่สำเร็จ: ' + esc(e.message) + '</div>'; });
+  }
+  function drawTrash(msgFor, msg) {
+    var it = trashItems || [], now = Date.now();
+    $('tr-list').innerHTML = it.length ? it.map(function (x) {
+      var left = Math.max(0, Math.ceil((+x.expiresAt - now) / 86400000)), bn = x.browser === 'edge' ? 'edge' : 'chrome';
+      return '<div class="tr-row" data-id="' + esc(x.trashId) + '"><svg class="bi"><use href="#i-' + bn + '"/></svg>' +
+        '<div class="tr-t"><div class="tr-n">' + esc(x.name || x.dir) + '</div><div class="sub">' + esc((bn === 'edge' ? 'Edge' : 'Chrome') + ' · ' + x.dir) +
+        ' · ลบเมื่อ ' + esc(fmtWhen(+x.deletedAt)) + ' · เหลือ ' + left + ' วัน</div>' +
+        (msgFor === x.trashId ? '<div class="tr-msg">' + esc(msg) + '</div>' : '') + '</div>' +
+        '<button class="btn sm" data-restore="' + esc(x.trashId) + '">' + icon('undo', 'bi') + 'กู้คืน</button></div>';
+    }).join('') : '<div class="tr-empty">ถังขยะว่าง</div>';
+  }
+  function closeTrash() { $('tr-scrim').classList.remove('open'); }
+  function bindDelete() {
+    $('m-del').onclick = function () { if (editing) openDelete(editing); };
+    $('dl-go').onclick = doDelete;
+    $('dl-cancel').onclick = closeDelete; $('dl-x').onclick = closeDelete;
+    $('dl-force').addEventListener('change', drawDelete);
+    $('dl-scrim').addEventListener('mousedown', function (e) { if (e.target === $('dl-scrim')) closeDelete(); });
+    $('tr-x').onclick = closeTrash; $('tr-done').onclick = closeTrash;
+    $('tr-scrim').addEventListener('mousedown', function (e) { if (e.target === $('tr-scrim')) closeTrash(); });
+    $('tr-list').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-restore]'); if (!b || b.disabled) return;
+      var tid = b.dataset.restore, x = (trashItems || []).filter(function (i) { return i.trashId === tid; })[0];
+      b.disabled = true;
+      restoreProfile(tid, x ? (x.name || x.dir) : '', function (err) {
+        b.disabled = false;
+        drawTrash(tid, err.status === 409 ? err.message : 'กู้คืนไม่สำเร็จ: ' + err.message);
+      }).then(function (r) {
+        if (!r) return;
+        trashItems = (trashItems || []).filter(function (i) { return i.trashId !== tid; }); drawTrash();
+      });
+    });
   }
 
   /* ================= แท็บแอป ================= */
@@ -1346,7 +1663,8 @@
       this.title = pinned ? 'ปักหมุดอยู่ · กดอีกครั้งเพื่อให้ซ่อนเองเมื่อคลิกข้างนอก' : 'ปักหมุด · ไม่ซ่อนเองเมื่อคลิกข้างนอก';
       hub.hostPost({ cmd: 'pin', on: pinned });
     };
-    $('hidebtn').onclick = function () { flushData(); hub.hostPost({ cmd: 'hide' }); };
+    $('hidebtn').onclick = function () { flushData(); hub.hostPost({ cmd: hideCmd() }); };
+    $('minbtn').onclick = function () { flushData(); hub.hostPost({ cmd: 'minimize' }); };
     // ขอบ/มุมสำหรับย่อขยายหน้าต่าง (host ส่งต่อให้ Windows ทำ native resize)
     $('rz').hidden = false;
     $('rz').addEventListener('mousedown', function (e) {
@@ -1379,7 +1697,8 @@
     hub.on('host:shown', queueModal);
     hub.on('host:state', function (d) {
       if ('autostart' in d) hostState.autostart = !!d.autostart;
-      if (d.hotkey) { hostState.hotkey = String(d.hotkey); $('hidebtn').title = 'ซ่อน (Esc) · เรียกกลับด้วย ' + hostState.hotkey + ' หรือไอคอนที่ถาด'; }
+      if (d.hotkey) hostState.hotkey = String(d.hotkey);
+      if (S.settings) setAfterOpen(isAfterOpen(d.afterOpen) ? d.afterOpen : S.settings.afterOpen, false);   // host เป็นเจ้าของค่า → คัดลอกจากทุก state (ไม่ PUT เอง)
       if (themeCombo && themeCombo.open) themeCombo.fill();
     });
   }
@@ -1398,10 +1717,16 @@
 
   /* ================= misc ================= */
   var toastT = 0;
-  function toast(t, err, ms) {
-    var el = $('toast'); $('toast-t').textContent = t; el.classList.toggle('err', !!err); el.classList.add('show');
-    clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, ms || (err ? 3500 : 1800));
+  // act = { label, fn } → ปุ่มในตัว toast (เช่น "เลิกทำ") · กดแล้ว toast หายทันที
+  var toastAct = null;
+  function toast(t, err, ms, act) {
+    var el = $('toast'), ab = $('toast-a'); $('toast-t').textContent = t; el.classList.toggle('err', !!err); el.classList.add('show');
+    toastAct = act || null;
+    ab.hidden = !toastAct; el.classList.toggle('act', !!toastAct);
+    if (toastAct) ab.innerHTML = icon('undo', 'bi') + esc(toastAct.label);
+    clearTimeout(toastT); toastT = setTimeout(hideToast, ms || (err ? 3500 : 1800));
   }
+  function hideToast() { clearTimeout(toastT); $('toast').classList.remove('show', 'act'); toastAct = null; }
   function copyText(s) {
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(s).catch(function () { fallbackCopy(s); });
     fallbackCopy(s);
@@ -1436,7 +1761,7 @@
     });
     $('reload').onclick = function () { reload(true); };
     $('newprof').onclick = function (e) { e.stopPropagation(); if ($('np').hidden) openNP(); else closeNP(); };
-    $('np').addEventListener('click', function (e) { var b = e.target.closest('.np-b'); if (b && !b.disabled) createProfile(b); });
+    $('toast-a').addEventListener('click', function () { var a = toastAct; hideToast(); if (a) a.fn(); });
     $('tabs').addEventListener('click', function (e) { var b = e.target.closest('.tab'); if (b) showTab(b.dataset.tab); });
     // มุม Claude
     $('cl-copy').onclick = function () { copyCmd($('cl-in').value); };
@@ -1473,6 +1798,7 @@
     buildTabs();
     makeCombos();
     ready = true;
+    if (hub.host) setAfterOpen(S.settings.afterOpen, false);   // ตั้ง tooltip ปุ่ม ✕
     renderChrome(); renderRows(true);
     hub.perf.firstRender = performance.now();
     lastReload = Date.now();
@@ -1512,7 +1838,7 @@
 
   function boot() {
     rowsEl = $('rows'); tblEl = $('tbl'); qEl = $('q');
-    bindStatic(); bindRows(); bindDnD(); bindModal(); bindTagManager(); bindThemeEditor(); bindHost();
+    bindStatic(); bindRows(); bindDnD(); bindModal(); bindTagManager(); bindThemeEditor(); bindNP(); bindDelete(); bindHost();
     start();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

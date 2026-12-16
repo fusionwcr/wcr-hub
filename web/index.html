@@ -39,6 +39,9 @@
   <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 3.5 3.5v1.5h-11v-1.5L10 10z"/><path d="M12 15v6"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
   <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 12h12"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></symbol>
   <symbol id="i-kbd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
 </svg>
 
@@ -56,6 +59,7 @@
   <div class="combo right" id="c-set"></div>
   <span class="winbtns" id="winbtns" hidden>
     <button class="iconbtn" id="pin" title="ปักหมุด · ไม่ซ่อนเองเมื่อคลิกข้างนอก"><svg><use href="#i-pin"/></svg></button>
+    <button class="iconbtn" id="minbtn" title="ย่อลงแถบงาน"><svg><use href="#i-min"/></svg></button>
     <button class="iconbtn wx" id="hidebtn" title="ซ่อน (Esc) · เรียกกลับด้วย Ctrl+Alt+Space หรือไอคอนที่ถาด"><svg><use href="#i-x"/></svg></button>
   </span>
 </nav>
@@ -151,16 +155,24 @@ hub.on('theme', vars => …)                 // สีธีมมาเอง�
 <!-- โหมด host: ขอบย่อขยายหน้าต่าง (มองไม่เห็น) -->
 <div class="rz" id="rz" hidden><i data-edge="t"></i><i data-edge="b"></i><i data-edge="l"></i><i data-edge="r"></i><i data-edge="tl"></i><i data-edge="tr"></i><i data-edge="bl"></i><i data-edge="br"></i></div>
 
-<div class="toast" id="toast"><span class="dot"></span><span id="toast-t"></span></div>
+<div class="toast" id="toast"><span class="dot"></span><span id="toast-t"></span><button class="tact" id="toast-a" hidden></button></div>
 
 <!-- popover: สร้างโปรไฟล์ใหม่ -->
 <div class="pop np" id="np" hidden>
-  <div class="np-h">สร้างโปรไฟล์ใหม่</div>
-  <div class="np-btns">
-    <button class="np-b" data-b="chrome"><svg><use href="#i-chrome"/></svg><span>Chrome</span></button>
-    <button class="np-b" data-b="edge"><svg><use href="#i-edge"/></svg><span>Edge</span></button>
+  <div class="np-top">
+    <span class="np-h">สร้างโปรไฟล์ใหม่</span>
+    <div class="seg np-seg" id="np-seg">
+      <button data-b="chrome" title="Chrome"><svg class="bi"><use href="#i-chrome"/></svg>Chrome</button>
+      <button data-b="edge" title="Edge"><svg class="bi"><use href="#i-edge"/></svg>Edge</button>
+    </div>
   </div>
+  <input class="fin np-name" id="np-name" maxlength="60" placeholder="ตั้งชื่อโปรไฟล์ เช่น ร้านขนม · แอด 02" autocomplete="off" spellcheck="false">
+  <div class="np-cols" id="np-cols" title="สีธีมของโปรไฟล์ (ไม่บังคับ)"></div>
   <div class="np-g"><span class="lbl">ใส่กลุ่ม</span><div class="combo" id="c-npgroup"></div></div>
+  <div class="np-foot">
+    <a class="np-pick" id="np-pick" tabindex="0" role="button" title="เปิดหน้าเลือกโปรไฟล์ของ Chrome · กด Add แล้วตั้งชื่อ/ธีมที่นั่น">ใช้หน้าตั้งค่าของ Chrome เอง ↗</a>
+    <button class="btn primary" id="np-go">สร้าง</button>
+  </div>
 </div>
 
 <!-- modal: แก้โปรไฟล์ -->
@@ -180,7 +192,36 @@ hub.on('theme', vars => …)                 // สีธีมมาเอง�
         <div class="addurl" id="m-addurl">+ เพิ่มลิงก์</div></div>
     </div>
     <div class="m-meta"><span id="m-dir"></span><span id="m-last"></span></div>
-    <div class="m-foot"><button class="btn" id="m-cancel">ยกเลิก</button><button class="btn primary" id="m-save">บันทึก</button></div>
+    <div class="m-foot"><button class="lnk-del" id="m-del" title="ย้ายโปรไฟล์นี้ไปถังขยะ (กู้คืนได้ 30 วัน)"><svg><use href="#i-trash"/></svg>ลบโปรไฟล์</button><button class="btn" id="m-cancel">ยกเลิก</button><button class="btn primary" id="m-save">บันทึก</button></div>
+  </div>
+</div>
+
+<!-- modal: ยืนยันลบโปรไฟล์ -->
+<div class="scrim" id="dl-scrim">
+  <div class="modal dl" role="alertdialog" aria-modal="true">
+    <div class="m-head">
+      <div class="av" id="dl-av"></div>
+      <div class="m-ttl"><h2 id="dl-name"></h2><div class="sub" id="dl-sub"></div></div>
+      <button class="ic x" id="dl-x" title="ปิด (Esc)"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="m-body dl-body">
+      <p class="dl-txt">ย้ายไป<b>ถังขยะ</b> กู้คืนได้ภายใน 30 วัน<br><span class="sub" id="dl-what"></span></p>
+      <label class="dl-def" id="dl-def" hidden><span class="dl-wi"><svg><use href="#i-warn"/></svg></span><span><b id="dl-deft"></b><br><span class="dl-chk"><input type="checkbox" id="dl-force"> เข้าใจแล้ว ลบโปรไฟล์หลัก</span></span></label>
+      <div class="dl-run" id="dl-run" hidden><span class="dl-wi"><svg><use href="#i-warn"/></svg></span><span id="dl-runt"></span></div>
+    </div>
+    <div class="m-foot"><span class="dl-st" id="dl-st"></span><button class="btn" id="dl-cancel">ยกเลิก</button><button class="btn danger" id="dl-go">ลบ</button></div>
+  </div>
+</div>
+
+<!-- modal: ถังขยะโปรไฟล์ -->
+<div class="scrim" id="tr-scrim">
+  <div class="modal tr" role="dialog" aria-modal="true">
+    <div class="m-head">
+      <div class="m-ttl"><h2>ถังขยะโปรไฟล์</h2><div class="sub">เก็บไว้ 30 วันแล้วลบทิ้งเอง · กู้คืนได้ตอนปิด browser นั้นอยู่</div></div>
+      <button class="ic x" id="tr-x" title="ปิด (Esc)"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="m-body tr-body" id="tr-list"></div>
+    <div class="m-foot"><button class="btn primary" id="tr-done">เสร็จ</button></div>
   </div>
 </div>
 

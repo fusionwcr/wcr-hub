@@ -2,6 +2,7 @@
  *   ?mock=1&n=200   ขยายเป็น 200 โปรไฟล์ (เทสความเร็ว)
  *   ?mock=1&reset=1 ล้างข้อมูลที่ mock เคยบันทึก (localStorage)
  *   ?mock=1&lat=80  หน่วงทุกคำขอ 80 ms
+ *   ?mock=1&running=chrome,edge  จำลอง browser เปิดอยู่ (ลบ/กู้คืนได้ 409) · &pickeroff=1 = Chrome ปิดหน้าเลือกโปรไฟล์
  * ข้อมูลที่บันทึกเก็บใน localStorage (คีย์ขึ้นต้น wcrhub.mock.)
  */
 (function () {
@@ -52,13 +53,13 @@
     { d: 'Profile 9', b: 'chrome', n: 'Suda Jaidee', m: [], t: [], u: [], w: '07/12/26', c: '#0d9488' },
     { d: 'Profile 22', b: 'chrome', n: 'Tool Box', m: ['toolbox@example.com'], t: [], u: [], w: '06/12/26', c: '#7c3aed' },
     { d: 'Profile 16', b: 'chrome', n: 'PC08', m: [], t: [], u: [], w: '04/12/26', c: '#475569' },
-    { d: 'Default', b: 'chrome', n: 'Chrome ที่บ่งบอกความเป็นคุณ', m: [], t: [], u: [], w: '21/11/26', c: '#6b7280' },
+    { d: 'Default', b: 'chrome', n: 'Chrome ที่บ่งบอกความเป็นคุณ', m: [], t: [], u: [], w: '21/11/26', c: '#d3e3fd' },
     { d: 'Profile 10', b: 'chrome', n: 'Meta AI เบอร์มือถือ', m: [], t: ['Meta'], u: ['https://www.meta.ai'], w: '03/10/26', c: '#1d4ed8', g: 'g-aiai01' },
     { d: 'Profile 3', b: 'edge', n: 'Profile 3', m: ['edge.user@example.com'], t: [], u: [], w: '02/12/26', c: '#0284c7' },
     { d: 'Default', b: 'edge', n: 'Profile 1', a: 'Edge งานบัญชี', m: [], t: [], u: [], w: '20/11/26', c: '#0369a1' },
     { d: 'Profile 1', b: 'edge', n: 'Profile 2', m: [], t: [], u: [], w: '14/11/26', c: '#0e7490' }
   ];
-  var TAGS = { TikTok: '#db2777', Claude: '#c2410c', Adobe: '#dc2626', 'Shopee Affiliate': '#ea580c', Shopee: '#ea580c', HR: '#059669', IT: '#4f46e5', Meta: '#2563eb', 'แอด': '#7c3aed', 'บัญชีสำรอง': '#64748b' };
+  var TAGS = { TikTok: '#000000', Claude: '#d97757', Adobe: '#fa0f00', 'Shopee Affiliate': '#ee4d2d', Shopee: '#ee4d2d', HR: '#059669', IT: '#4f46e5', Meta: '#0081fb', 'แอด': '#7c3aed', 'บัญชีสำรอง': '#64748b' };
   var GROUPS = [
     { id: 'g-shop01', name: 'ร้านค้า', parent: null, collapsed: false, color: '#ea580c' },
     { id: 'g-tikt01', name: 'TikTok', parent: 'g-shop01', collapsed: false, color: '#db2777' },
@@ -112,11 +113,27 @@
     var tags = {}; Object.keys(TAGS).forEach(function (t) { tags[t] = { color: TAGS[t] }; });
     return { version: 2, profiles: prof, tags: tags, groups: clone(GROUPS) };
   }
-  var DEFAULT_SETTINGS = { theme: 'light', sort: 'last', sortDir: -1, starsFirst: true, browser: 'all', view: 'list' };
+  var DEFAULT_SETTINGS = { theme: 'light', sort: 'last', sortDir: -1, starsFirst: true, browser: 'all', view: 'list', afterOpen: 'minimize' };
 
+  /* ลบ/กู้คืน (DESIGN §18) · ?running=chrome,edge = จำลอง browser เปิดอยู่ (เปลี่ยนสดได้ที่ window.__mockRunning) */
+  var RUN = { chrome: false, edge: false };
+  String(qs.get('running') || '').split(',').forEach(function (b) { if (b in RUN) RUN[b] = true; });
+  window.__mockRunning = RUN;
+  var DAY = 86400000;
+  function seedTrash() {
+    var t = now.getTime() - 3 * DAY;
+    return [{ trashId: 'chrome-Profile_8-20261213-101500', browser: 'chrome', dir: 'Profile 8', key: 'chrome|Profile 8', name: 'บัญชีทดลอง แอด 05', deletedAt: t,
+      raw: { key: 'chrome|Profile 8', browser: 'chrome', dir: 'Profile 8', name: 'บัญชีทดลอง แอด 05', color: '#7c3aed', lastUsed: t - DAY, autoEmails: ['ads05@example.com'], gaiaName: '' },
+      notes: { emails: null, tags: ['แอด'], urls: [], star: false, group: null, alias: null } }];
+  }
+  function trash() { return lsGet('trash', null) || seedTrash(); }
+  function curData() { return lsGet('data', null) || seedData(); }
   function scan() {
-    var extra = lsGet('extra', []);
-    return BASE.concat(extra).map(clone);
+    var extra = lsGet('extra', []), gone = lsGet('deleted', []);
+    return BASE.concat(extra).filter(function (p) { return gone.indexOf(p.key) < 0; }).map(clone);
+  }
+  function runningFail(b) {
+    var e = new Error('ปิด ' + (b === 'edge' ? 'Edge' : 'Chrome') + ' ทุกหน้าต่างก่อน แล้วลองอีกครั้ง'); e.status = 409; e.data = { running: true, browser: b }; throw e;
   }
   function userThemes() { return lsGet('themes', []); }
 
@@ -153,13 +170,56 @@
     }
     if (method === 'POST' && path === '/api/new-profile') {
       if (!body || (body.browser !== 'chrome' && body.browser !== 'edge')) fail(400, 'browser ไม่ถูกต้อง');
+      if (body.mode === 'picker') {
+        if (body.browser !== 'chrome') fail(400, 'Edge ไม่มีหน้าเลือกโปรไฟล์ที่เปิดจากภายนอกได้');
+        if (qs.get('pickeroff') === '1') fail(409, 'Chrome ปิด "แสดงหน้าเลือกโปรไฟล์ตอนเปิด" ไว้ → ใช้แบบตั้งชื่อใน WCR Hub แทน');
+        console.info('[mock] new-profile picker');
+        return { ok: true, dryRun: true, mode: 'picker' };
+      }
+      var nm0 = body.name;
+      if (nm0 != null && (typeof nm0 !== 'string' || !nm0.trim() || nm0.trim().length > 60 || /[\u0000-\u001f\u007f]/.test(nm0))) fail(400, 'ชื่อโปรไฟล์ต้องยาว 1–60 ตัว และไม่มีอักขระควบคุม');
+      if (body.color != null && !/^#[0-9a-fA-F]{6}$/.test(body.color)) fail(400, 'สีต้องเป็น #rrggbb');
       var all = scan(), max = 0;
-      all.forEach(function (p) { var mm = /^Profile (\d+)$/.exec(p.dir); if (p.browser === body.browser && mm) max = Math.max(max, +mm[1]); });
+      all.concat(trash().map(function (x) { return x.raw; })).forEach(function (p) { var mm = /^Profile (\d+)$/.exec(p.dir); if (p.browser === body.browser && mm) max = Math.max(max, +mm[1]); });
       var dir = 'Profile ' + (max + 1), key = body.browser + '|' + dir;
       var extra = lsGet('extra', []);
-      extra.push({ key: key, browser: body.browser, dir: dir, name: 'บุคคล ' + (extra.length + 1), color: '#16a34a', lastUsed: Date.now(), autoEmails: [], gaiaName: '' });
+      var nm = nm0 ? nm0.trim() : (body.browser === 'edge' ? 'Profile ' + (max + 2) : 'บุคคล ' + (extra.length + 1));
+      extra.push({ key: key, browser: body.browser, dir: dir, name: nm, color: body.color ? body.color.toLowerCase() : (body.browser === 'edge' ? '#0e7490' : '#d3e3fd'), lastUsed: Date.now(), autoEmails: [], gaiaName: '' });
       lsSet('extra', extra);
-      return { ok: true, key: key, dir: dir };
+      console.info('[mock] new-profile', body.browser, dir, nm, body.color || '');
+      return { ok: true, dryRun: true, key: key, dir: dir, name: nm, color: body.color || null, mode: nm0 ? 'named' : 'plain' };
+    }
+    if (method === 'GET' && (m = /^\/api\/browser-running\?browser=(chrome|edge)$/.exec(path))) return { browser: m[1], running: !!RUN[m[1]] };
+    if (method === 'POST' && path === '/api/delete-profile') {
+      if (!body || (body.browser !== 'chrome' && body.browser !== 'edge')) fail(400, 'browser ไม่ถูกต้อง');
+      var victim = scan().filter(function (p) { return p.browser === body.browser && p.dir === body.dir; })[0];
+      if (!victim) fail(400, 'ไม่พบโปรไฟล์นี้');
+      if (body.dir === 'Default' && body.force !== true) { var ef = new Error('นี่คือโปรไฟล์หลัก (Default) ของ browser — ยืนยันอีกครั้งถ้าจะลบจริง'); ef.status = 409; throw ef; }
+      if (RUN[body.browser]) runningFail(body.browser);
+      var d0 = curData(), notes = d0.profiles[victim.key] || null;
+      if (notes) { delete d0.profiles[victim.key]; lsSet('data', d0); }
+      var ts = new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+      var tid = victim.browser + '-' + victim.dir.replace(/[^A-Za-z0-9_.-]/g, '_') + '-' + ts.getFullYear() + p2(ts.getMonth() + 1) + p2(ts.getDate()) + '-' + p2(ts.getHours()) + p2(ts.getMinutes()) + p2(ts.getSeconds());
+      var tr = trash(); tr.unshift({ trashId: tid, browser: victim.browser, dir: victim.dir, key: victim.key, name: victim.name, deletedAt: Date.now(), raw: victim, notes: notes }); lsSet('trash', tr);
+      var gone = lsGet('deleted', []); gone.push(victim.key); lsSet('deleted', gone);
+      console.info('[mock] delete-profile', victim.key, '→', tid);
+      return { ok: true, dryRun: true, key: victim.key, trashId: tid, trashPath: 'data\\trash\\' + tid };
+    }
+    if (method === 'POST' && path === '/api/restore-profile') {
+      var tr2 = trash(), item = tr2.filter(function (x) { return body && x.trashId === body.trashId; })[0];
+      if (!item) fail(404, 'ไม่พบรายการในถังขยะ');
+      if (RUN[item.browser]) runningFail(item.browser);
+      if (scan().some(function (p) { return p.key === item.key; })) fail(409, "มีโปรไฟล์โฟลเดอร์ '" + item.dir + "' อยู่แล้ว กู้คืนทับไม่ได้");
+      var gone2 = lsGet('deleted', []), gi = gone2.indexOf(item.key);
+      if (gi >= 0) { gone2.splice(gi, 1); lsSet('deleted', gone2); }
+      if (!scan().some(function (p) { return p.key === item.key; })) { var ex = lsGet('extra', []); ex.push(item.raw); lsSet('extra', ex); }
+      if (item.notes) { var d1 = curData(); if (!d1.profiles[item.key]) { d1.profiles[item.key] = item.notes; lsSet('data', d1); } }
+      lsSet('trash', tr2.filter(function (x) { return x !== item; }));
+      console.info('[mock] restore-profile', item.key);
+      return { ok: true, dryRun: true, key: item.key, dir: item.dir };
+    }
+    if (method === 'GET' && path === '/api/trash') {
+      return { items: trash().map(function (x) { return { trashId: x.trashId, browser: x.browser, dir: x.dir, key: x.key, name: x.name, deletedAt: x.deletedAt, expiresAt: x.deletedAt + 30 * DAY }; }) };
     }
     if (method === 'PUT' && path === '/api/data') {
       if (!body || typeof body !== 'object') fail(400, 'ข้อมูลไม่ถูกต้อง');

@@ -81,7 +81,11 @@ Content-Type: html css js json svg png ico woff2 · `Cache-Control: no-cache` ·
 | GET | `/api/boot` | **ครั้งเดียวตอนเปิด** คืนทุกอย่าง: `{ version, profiles, data, settings, themes, apps }` |
 | GET | `/api/profiles` | สแกนโปรไฟล์ใหม่ (ปุ่มรีโหลด) → `{ profiles }` |
 | POST | `/api/open` | `{ browser, dir, urls: [] }` → `{ ok: true }` |
-| POST | `/api/new-profile` | `{ browser }` → `{ ok, key, dir }` (ดูข้อ 13) |
+| POST | `/api/new-profile` | `{ browser, name, color? }` → `{ ok, key, dir, name, color, mode:"named" }` · `{ browser:"chrome", mode:"picker" }` → `{ ok, mode:"picker" }` · `{ browser }` (แบบเดิม) → `{ ok, key, dir, mode:"plain" }` (ดูข้อ 13, 18) |
+| GET | `/api/browser-running?browser=chrome` | `{ browser, running }` (ข้อ 18) |
+| POST | `/api/delete-profile` | `{ browser, dir, force? }` → `{ ok, key, trashId, trashPath }` · browser รันอยู่ = 409 `{ error, running:true }` (ข้อ 18) |
+| POST | `/api/restore-profile` | `{ trashId }` → `{ ok, key, dir }` (ข้อ 18) |
+| GET | `/api/trash` | `{ items:[{ trashId, browser, dir, key, name, deletedAt, expiresAt }] }` ใหม่สุดก่อน |
 | PUT | `/api/data` | บันทึก profiles.json ทั้งก้อน (schema ข้อ 7) → `{ ok }` |
 | PUT | `/api/settings` | บันทึก settings.json → `{ ok }` |
 | PUT | `/api/themes/<id>` | บันทึกธีมผู้ใช้ลง `data\themes\<id>.json` (id ห้ามชนธีมติดเครื่อง) |
@@ -115,6 +119,7 @@ Content-Type: html css js json svg png ico woff2 · `Cache-Control: no-cache` ·
 ```
 - `emails: null` = ใช้ autoEmails · array (แม้ว่าง) = ผู้ใช้ตั้งเอง
 - `tags` = ทะเบียนแท็ก (มีแท็กที่ยังไม่มีโปรไฟล์ใช้ได้) · แท็กใน profile ที่ไม่อยู่ในทะเบียน → UI เติมสีจาก hash
+- **สีแท็กตามช่องทาง (2026-12-16):** `CHANNELS` ใน `web/app.js` (ที่เดียว · เพิ่มช่องทางได้ที่นั่น) = ชื่อช่องทาง → สีแบรนด์ + ชื่อเรียกอื่น/ไทย (TikTok · Shopee · LINE · ไลน์ ฯลฯ · ไม่สนตัวพิมพ์) · ลำดับสี: `tags[name].color` ที่ตั้งไว้ → สีช่องทาง → hash · สร้างแท็กใหม่ที่ชื่อตรงช่องทาง = เก็บสีแบรนด์ลงทะเบียน · พิมพ์ในช่องแท็กแล้วเสนอช่องทางที่ตรง (ช่องว่าง = ไม่เสนอ) · พิมพ์ชื่อไทย/alias แล้วสร้าง → ใช้ชื่อมาตรฐาน (ไลน์ → LINE) · จัดการแท็ก: ปุ่มจานสีตอนชี้แถว "ใช้สีของช่องทาง" (เฉพาะแถวที่สีต่างจากแบรนด์) · สีมืด/สว่างจัดที่กลืนพื้นธีม แสดงผสม `--ink` (ค่าที่เก็บยังเป็นสีแบรนด์)
 `data\settings.json` = `{ "theme": "light", "sort": "last", "sortDir": -1, "starsFirst": true, "browser": "all", "view": "list" }`
 `profiles.json` ยังมี `"groups": [...]` และโปรไฟล์มี `"group"` — ดูข้อ 12
 ไฟล์ไม่มี/พัง → ใช้ค่าเริ่มต้น (profiles.json พัง → ลองอ่าน `.bak`)
@@ -180,10 +185,13 @@ install.ps1 [-Source <โฟลเดอร์ต้นฉบับ>] [-Uninstal
 - `POST /api/new-profile` `{ "browser": "chrome" }` → server หาชื่อโฟลเดอร์ว่าง `Profile N` (N = เลขมากสุดจากทั้ง key ใน info_cache และโฟลเดอร์ `Profile *` บนดิสก์ + 1) → `Start-Process <exe> --profile-directory="Profile N"` (Chrome/Edge สร้างโปรไฟล์ใหม่เองเมื่อโฟลเดอร์ยังไม่มี แล้วเปิดหน้าต่างของโปรไฟล์นั้น) → `{ ok, key, dir }`
 - UI: บันทึก group ที่เลือกไว้ให้ key นั้นทันที · toast "เปิดหน้าสร้างโปรไฟล์แล้ว · ตั้งชื่อเสร็จกลับมาที่นี่ได้เลย" · พอหน้าต่าง WCR Hub กลับมา focus → รีโหลดรายชื่อเอง แล้วแถวใหม่กะพริบเขียว
 - **รีโหลดอัตโนมัติตอนหน้าต่างได้ focus** (ทุกกรณี ไม่ใช่แค่หลังสร้าง) · ห่างกันอย่างน้อย 5 วิ · server ต้องแคชผลอ่าน Local State ตาม LastWriteTime (ไม่เปลี่ยน = ตอบจากแคชทันที)
+- **แก้ 2026-12-16:** ฟิวส์ไม่อยากให้ได้ "คนที่ 1" ทันที → ตั้งชื่อ (+สี) ก่อนสร้าง · ดูข้อ 18
 - 2a ต้องทดลองพฤติกรรมจริงด้วย `--user-data-dir` ชั่วคราวใน scratchpad (ห้ามสร้างโปรไฟล์จริงใน Chrome/Edge ของฟิวส์) แล้วรายงานว่าเปิดแล้วเจอหน้าอะไร
 
 ## 14. โหมดทดสอบของ server
 - `hub.ps1 -DryRun` → `/api/open` และ `/api/new-profile` ไม่เปิดอะไรจริง แค่คืน `{ ok, dryRun: true, exe, args }` และเขียน log (ไว้ให้ agent/ตัวตรวจเทสโดยไม่เปิดโปรไฟล์จริงของฟิวส์)
+- `-DryRun` กับข้อ 18: new-profile ไม่สร้างโฟลเดอร์ (คืน `prefs` ที่จะเขียน) · delete/restore ตรวจทุกอย่าง (รวมเช็ค browser รันอยู่) แล้วคืนแผน `{ dryRun, trashId, moveFrom, ... }` ไม่แตะไฟล์ · ล้างถังขยะแค่ log
+- **ชี้ server ไปที่ user-data-dir ทดสอบ:** env `WCRHUB_CHROME_USERDATA` / `WCRHUB_EDGE_USERDATA` = โฟลเดอร์ (เช่นใน scratchpad) → อ่าน/เขียน Local State ที่นั่น · เช็ค "รันอยู่" เทียบกับโฟลเดอร์นั้น · **ทุกคำสั่งเปิด browser ใส่ `--user-data-dir="<โฟลเดอร์นั้น>"` ให้อัตโนมัติ** (ไม่มีทางเผลอเปิด/แก้ของจริง) · log บรรทัด `TEST override ...` · ใช้คู่กับ `-DataRoot` ชั่วคราว
 
 ## 16. โหมดหน้าต่างลอย (Host .exe) — **ทางหลัก** (ฟิวส์เคาะ 2026-12-16 แทนการเปิด Edge --app)
 เหตุผล: วัดแล้ว Edge --app แยกตัว = เปิด ~1.5 วิ + RAM ~400 MB ทุกครั้ง · ฟิวส์อยากได้ "โปรแกรมเล็กลอยกลางจอ" · ยอม RAM ค้างราว 150–250 MB แลกกับเด้งทันที
@@ -213,6 +221,13 @@ install.ps1 [-Source <โฟลเดอร์ต้นฉบับ>] [-Uninstal
 - **เปิด/ปิด "เปิดพร้อม Windows" ต้องเห็นง่าย**: ปุ่ม ⚙ มุมขวาบน (แทน/รวมปุ่ม 🎨) → เมนูตั้งค่า: บนสุดเป็น **สวิตช์ เปิดพร้อม Windows** · ธีม ▸ · คีย์ลัด · ออกจาก WCR Hub — และเมนูคลิกขวาที่ถาดมีติ๊กเดียวกัน (สองที่ซิงก์กันผ่าน `{event:'state'}`)
 - ค่า Run: `HKCU\...\Run` ชื่อ `WCR Hub` = `"%WINDIR%\System32\conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "<app>\host\WcrHub.ps1" --background`
 
+## 16c. แก้ §16 — ย่อลงแถบงานแทนหายไป (ฟิวส์เคาะ 2026-12-16)
+ฟิวส์: "เปิดโปรไฟล์แล้วหน้าต่างหายไป อยากให้ย่อลง ไม่ใช่หาย เพราะจะกลับมาเปิดอีกตัว"
+- หน้าต่างมีปุ่มบนแถบงานจริง (ไอคอน `brand\wcr-hub.ico` · AppUserModelID `WCR.Hub` แยกกลุ่มจาก PowerShell) ตอนแสดงหรือย่อ · ซ่อนไปถาด (`Hide()`) = ไม่มีปุ่ม · คลิกปุ่มบนแถบงาน = ย่อ/คืน เหมือนแอปทั่วไป · คืนจากแถบงาน/คีย์ลัด/ถาด/เปิดซ้ำ → ส่ง `{event:'shown'}`
+- `settings.json` `"afterOpen"`: `"minimize"` (ค่าเริ่มต้น) | `"hide"` | `"stay"` · หน้าเว็บส่ง `{cmd:'opened'}` หลังเปิดโปรไฟล์สำเร็จ (แทน `hide`) → host ทำตามค่านี้ (ปักหมุดอยู่ = ไม่ทำอะไร) · หน้าเว็บเปลี่ยนค่า → `{cmd:'afterOpen', value}` · host รายงานใน `{event:'state', …, afterOpen}` · เมนูถาด "หลังเปิดโปรไฟล์ ▸ ย่อลงแถบงาน · ซ่อนไปที่ถาด · ค้างไว้"
+- `minimize`/`stay`: เสีย focus ไม่ซ่อน ไม่ย่อ · ไม่ TopMost (แอปอื่นทับได้) · คีย์ลัด/คลิกถาดตอนหน้าต่าง active = ย่อ · `hide`: พฤติกรรมเดิมของ §16 ทุกข้อ (TopMost · ซ่อนตอนเสีย focus · คีย์ลัด = ซ่อน)
+- `{cmd:'minimize'}` = ย่อลงแถบงาน · `{cmd:'hide'}` ยังใช้ได้ (= ซ่อนไปถาด) · รายละเอียด → `host/README.md`
+
 ## 17. เปลี่ยนชื่อโปรไฟล์ — ฟีเจอร์เพิ่ม (2026-12-16)
 Chrome/Edge เก็บชื่อโปรไฟล์ใน Local State ของตัวเองและเขียนทับเมื่อแก้จากข้างนอกระหว่างรัน → ทำ 2 ทาง
 - **ชื่อที่แสดง (alias) ใน WCR Hub — ทางหลัก:** `profiles.json` → `profiles["chrome|Profile 4"].alias` = ข้อความ ≤ 80 ตัว หรือ `null`/ไม่มี (= ใช้ชื่อใน browser) · server ตรวจตอน `PUT /api/data` (ผิด → 400) · ตั้งเท่ากับชื่อใน browser = เก็บเป็น null
@@ -223,6 +238,51 @@ Chrome/Edge เก็บชื่อโปรไฟล์ใน Local State ข�
 - **เปลี่ยนชื่อจริงใน browser — ทางรอง:** `POST /api/open-settings { browser, dir }` → `{ ok, page, direct }` · ตรวจ browser/dir แบบเดียวกับ `/api/open` (§4) · หน้าเป้าหมายเป็นสตริงตายตัวฝั่ง server (`chrome://settings/manageProfile` · `edge://settings/profiles`) ไม่รับ URL จาก client · `-DryRun` คืน `{ dryRun, exe, args }`
   - ทดลองจริงแล้ว (Chrome 158 / Edge 159 · user-data-dir ชั่วคราว): **ส่ง chrome:// / edge:// ทาง command line ไม่ได้** ทั้งตอนเปิดใหม่และตอน browser รันอยู่ → browser ทิ้ง URL เปิดแท็บใหม่แทน → server เปิดแค่โปรไฟล์ (`direct:false` · สวิตช์ `$script:SettingsOnCmdLine` ไว้เปิดวันที่ browser ยอม)
   - UI: คัดลอก `page` ลงคลิปบอร์ด + ขั้นตอนใต้ช่องชื่อ ("กด Ctrl+L → Ctrl+V → Enter" หรือ Chrome: รูปโปรไฟล์มุมขวาบน → ✎ / Edge: รูปโปรไฟล์มุมซ้ายบน → จัดการการตั้งค่าโปรไฟล์) + toast สั้น · โหมด host ซ่อนหน้าต่าง (modal ค้างไว้) · กลับมา → รีโหลดตอน focus (§13) ได้ชื่อใหม่ และ modal ที่ค้างอัปเดต placeholder เอง
+
+## 18. สร้างโปรไฟล์แบบตั้งชื่อก่อน + ลบ/กู้คืนโปรไฟล์ (2026-12-16 · server ทำแล้ว · UI = เฟส 2)
+ฟิวส์: "กดสร้างแล้ว Chrome สร้าง 'คนที่ 1' ทันที อยากให้ไปหน้าตั้งชื่อ/เลือกธีมก่อน" · "อยากลบโปรไฟล์จาก WCR Hub ได้ มี modal ยืนยัน"
+
+**ผลทดลอง (Chrome 158.0.8127.109 · Edge 159.0.4402.55 · user-data-dir ชั่วคราว มี 3 โปรไฟล์):**
+- ไม่มีสวิตช์ไหนเปิด "หน้าเพิ่มโปรไฟล์" ตรงๆ: `--profile-picker` `--show-profile-picker` `chrome://profile-picker/new-profile` (เป็น URL · `--app=` · ตอนรันอยู่) `--profile-directory="Guest Profile"` → Chrome ทิ้ง URL · Edge ไม่มีอะไรเลย (`edge://profile-picker/...` ถูกทิ้ง ได้แท็บใหม่)
+- **Chrome:** เปิด `chrome.exe` เปล่าๆ (ไม่มี `--profile-directory`/URL) = ขึ้น **หน้า "Who's using Chrome?" (chrome://profile-picker)** ทั้งตอนปิดและรันอยู่ — มีปุ่ม **Add** → หน้าตั้งชื่อ+ธีมของ Chrome เอง (กดเพิ่ม 1 ครั้ง) · ได้เฉพาะเมื่อ Local State `profile.show_picker_on_startup` ≠ false (สวิตช์ "Show on startup" ในหน้านั้น · เครื่องฟิวส์ = true) · ถ้า false → ได้หน้าต่างของโปรไฟล์ล่าสุดแทน
+- **ตั้งชื่อ/สีล่วงหน้า (ใช้ได้ทั้งคู่ ทั้งตอนปิดและรันอยู่):** สร้าง `<User Data>\Profile N\Preferences` ใหม่ก่อนเปิด `--profile-directory` → browser ใช้ชื่อนั้นใน Local State `info_cache` + ในหน้าเลือกโปรไฟล์/หน้าตั้งค่า (เห็นจริงในภาพ) · ไม่มี "คนที่ 1"
+  - ชื่อ: `{"profile":{"name":"…","using_default_name":false}}`
+  - สี Chrome: `browser.theme.user_color2` (int ARGB มีเครื่องหมาย) + `color_variant2:1` + `follows_system_colors:false` + `extensions.theme.id:"user_color_theme_id"` → `profile_highlight_color` เปลี่ยนตาม (หน้า NTP/วงกลมเป็นสีนั้น) · `browser.theme.user_color` (ชื่อเก่า) ถูกทิ้ง
+  - สี Edge: `autogenerated.theme.color` + `extensions.theme.id:"autogenerated_theme_id"` (Edge เปลี่ยน id เป็น `dynamic_themepack` เอง) → มี `profile_highlight_color`
+  - หน้าต่างใหม่เปิดที่หน้าแท็บใหม่ (Chrome `chrome://newtab` ตามสีธีม · Edge `edge://newtab`)
+
+**`POST /api/new-profile`**
+- `{ browser, name, color? }` (ทางหลัก) · name trim แล้ว 1–60 ตัว ไม่มีอักขระควบคุม · color `#rrggbb` · server เลือก `Profile N` (N = มากสุดจาก info_cache + โฟลเดอร์บนดิสก์ + รายการใน trash, +1) · สร้างเฉพาะโฟลเดอร์ใหม่ที่ยังไม่มี (`FileMode.CreateNew` · ชน = 409 ไม่เขียนทับ) → เปิด → `{ ok, key, dir, name, color, mode:"named" }`
+- `{ browser:"chrome", mode:"picker" }` → เปิด chrome.exe เปล่า → หน้าเลือกโปรไฟล์ของ Chrome · `show_picker_on_startup:false` = 409 `{ pickerOff:true }` · Edge = 400 · ไม่รู้ key ล่วงหน้า (UI หาแถวใหม่จากการรีโหลดตอน focus)
+- `{ browser }` ไม่มีชื่อ = แบบเดิม (`mode:"plain"`) เก็บไว้ให้ UI เก่า
+
+**ลบ/กู้คืน — กติกาความปลอดภัย**
+- Chrome/Edge ถือ Local State ในหน่วยความจำแล้วเขียนทับ → ลบ/กู้ได้ **เฉพาะตอน browser นั้นปิดสนิท**: ไม่มี `chrome.exe`/`msedge.exe` ตัวหลัก (ไม่มี ` --type=`) ที่ไม่มี `--user-data-dir` หรือ `--user-data-dir` = โฟลเดอร์ที่ hub ดูแล · ไม่สน process ที่ใช้โฟลเดอร์อื่น (บอท · หน้าต่าง WCR Hub) · msedgewebview2 ชื่อไม่ตรงอยู่แล้ว · อ่าน command line ไม่ได้ = ถือว่ารันอยู่ · Edge "Startup boost"/Chrome "ทำงานเบื้องหลัง" นับว่ารันอยู่ (ถูกต้อง เพราะถือ Local State จริง)
+- เช็คด้วย `Process.GetProcessesByName` ก่อน (ไม่มี = จบเร็ว) ค่อย WMI (System.Management · ไม่โหลดโมดูล cmdlet) · ~20–90 ms (Chrome) / ~370 ms (Edge ที่มี process เยอะ) · ครั้งแรก +300 ms โหลด assembly
+- `dir` ต้องตรง key ใน info_cache ตอนนั้น (แบบ `/api/open`) + เป็นชื่อโฟลเดอร์ชั้นเดียวใต้ User Data · โปรไฟล์ที่ยังไม่อยู่ใน Local State ระหว่าง browser รัน → ตอบ 409 running (ไม่ใช่ "ไม่พบ")
+- **Default** = ต้องส่ง `force:true` (bool เท่านั้น) ไม่งั้น 409 `{ needForce:true }` · ลบโปรไฟล์สุดท้ายไม่ได้ (400)
+
+**`POST /api/delete-profile { browser, dir, force? }`** ลำดับ: เช็ครันอยู่ → สร้าง `data\trash\<trashId>\` (`trashId` = `<browser>-<dir ที่แทนอักขระแปลกด้วย _>-yyyyMMdd-HHmmss[-n]`) → คัดลอก Local State ทั้งไฟล์เป็น `LocalState.json` + เขียน `meta.json` (info_cache entry · ลำดับเดิม · โน้ตของ hub) → เช็ครันอยู่อีกรอบ → **ย้าย** โฟลเดอร์ไป `<trashId>\profile\` (ไดรฟ์เดียวกัน = rename ทันที · ข้ามไดรฟ์ = คัดลอก → เทียบจำนวนไฟล์+ไบต์ → ค่อยลบต้นทาง) → แก้ Local State: ลบ key จาก `info_cache` · `profiles_order` · `last_active_profiles` · `variations_google_groups` · ถ้า `last_used` = ตัวที่ลบ → ชี้ตัวแรกที่เหลือ (ไม่งั้น browser สร้างโฟลเดอร์ใหม่ทับชื่อเดิม) · เขียนแบบ atomic UTF-8 ไม่มี BOM (ตรวจ parse กลับได้ก่อน) · พังกลางทาง = ย้ายโฟลเดอร์คืน + คืน Local State เดิม → ลบโน้ตของ key นั้นจาก profiles.json (เก็บไว้ใน meta) → `{ ok, key, trashId, trashPath }`
+- Edge ยังมี key ชื่อโปรไฟล์ค้างใน `edge_copilot…` / `migration` ของ Local State — ไม่แตะ (ไม่มีผล · Edge ดูแลเอง)
+- **UI ต้องลบ `data.profiles[key]` ในหน่วยความจำด้วย** (ไม่งั้น PUT /api/data รอบถัดไปจะเขียนโน้ตกลับ) · กู้คืนแล้วโหลด boot ใหม่หรือใส่กลับเอง
+
+**`POST /api/restore-profile { trashId }`** — trashId ตรง regex + มีโฟลเดอร์จริงใต้ trash · ต้องมาจาก User Data เดียวกัน (`meta.userData`) · browser ปิด · ห้ามมี key/โฟลเดอร์ชื่อนั้นอยู่แล้ว (409) → ย้ายโฟลเดอร์กลับ → ใส่ info_cache คืน + แทรก `profiles_order` ตำแหน่งเดิม → ใส่โน้ตคืนถ้ายังไม่มี → ลบรายการใน trash → `{ ok, key, dir }`
+**ถังขยะ:** เก็บ 30 วัน · ล้างของเก่าครั้งเดียวหลัง server เปิด ≥5 วิ และว่าง ≥2 วิ (ไม่อยู่ในเส้นทางเปิดโปรแกรม) · แตะเฉพาะโฟลเดอร์ที่ชื่อตรงรูปแบบ trashId
+**UI (เฟส 2 · ทำแล้ว):**
+- ปุ่ม 👤＋ → popover: สลับ Chrome/Edge (ตามตัวกรองที่เลือกอยู่) · ช่องชื่อ (โฟกัสเอง · Enter = สร้าง · Esc = ปิด) · จุดสี 10 สี + "ไม่เลือก" · combo "ใส่กลุ่ม" · ปุ่ม "สร้าง" → `{browser,name,color?}` → ใส่กลุ่มให้ key ที่ได้ · toast · host = `{cmd:'opened'}` · รีโหลดตามเองหลัง 2.5 และ 7 วิ (browser เขียน Local State ช้ากว่าเปิดหน้าต่าง) · ลิงก์เล็ก "ใช้หน้าตั้งค่าของ Chrome เอง ↗" (Chrome เท่านั้น) = `mode:"picker"` · 409 → ซ่อนลิงก์ถาวรในรอบนั้น
+- modal ✏️: "🗑 ลบโปรไฟล์" มุมซ้ายล่าง → modal ยืนยัน: ย้ายไปถังขยะ กู้คืนได้ 30 วัน + ประวัติ/รหัสผ่าน/ส่วนขยายจะหายจาก browser จนกว่าจะกู้ · Default = กล่องเตือนแดง + ติ๊ก "เข้าใจแล้ว ลบโปรไฟล์หลัก" ก่อน (ส่ง `force:true`) · เช็ค `/api/browser-running` ทันทีและทุก 2 วิ **เฉพาะตอน modal เปิด** → รันอยู่ = กล่องส้ม "ปิด Chrome ทุกหน้าต่างก่อน แล้วกดลบอีกครั้ง (รวมไอคอนที่ถาด)" (Edge เพิ่มเรื่อง Startup boost) + ปุ่มลบ disabled + จุดกะพริบ "รอ Chrome ปิด…" · ปิดแล้วปุ่มเปิดเอง · 409 จาก server = แสดงกล่องเดียวกัน
+- ลบสำเร็จ: `flushData()` ก่อนเรียก (server เก็บโน้ตล่าสุดในถังขยะ) → `delete S.data.profiles[key]` ก่อน PUT ใดๆ → เอาแถวออกทันที → toast 10 วิ มีปุ่ม "เลิกทำ" (= restore)
+- กู้คืน (เลิกทำ / ถังขยะ): server ใส่โน้ตกลับ profiles.json เอง → หน้าเว็บโหลด `/api/boot` ใหม่ (data + profiles) กันเขียนทับด้วยข้อมูลเก่า → แถวกะพริบเขียว · 409 = ข้อความในแถวถังขยะ / toast
+- ⚙: "ถังขยะโปรไฟล์ (n)" (นับใหม่ทุกครั้งที่เปิดเมนู) → modal รายการ: browser · ชื่อ · โฟลเดอร์ · ลบเมื่อ · เหลือกี่วัน · ปุ่ม "กู้คืน"
+- วงกลมโปรไฟล์สีอ่อน (luminance > 0.62 เช่น #d3e3fd) → ตัวอักษรเข้ม #1f2937 + ขอบบาง (`.av.lt`)
+- mock: `?mock=1&running=chrome,edge` (สดได้ที่ `window.__mockRunning`) · `&pickeroff=1` · มีรายการในถังขยะตัวอย่าง 1 รายการ · Chrome Default ใน mock เป็นสีอ่อน
+
+**หน้าต่าง (ข้อตกลงกับ host/WcrHub.ps1 · 2026-12-16):**
+- หน้าเว็บ → host: `{cmd:'minimize'}` (ปุ่ม ─ ระหว่าง 📌 กับ ✕ เฉพาะโหมด host) · `{cmd:'opened'}` หลังเปิด browser สำเร็จทุกแบบ (เปิดโปรไฟล์ · เปลี่ยนชื่อใน browser · สร้างโปรไฟล์ · picker) — host ทำตาม afterOpen เอง และไม่สนตอนปักหมุด · `{cmd:'afterOpen', value}` ตอนผู้ใช้เลือกใน ⚙ · Esc/✕ = `minimize` ถ้า afterOpen = minimize ไม่งั้น `hide`
+- host → หน้าเว็บ: `{event:'state', autostart, hotkey, hotkeyOk, afterOpen}` → คัดลอก afterOpen ลง `S.settings` ทุกครั้ง (host เก็บลง settings.json เอง · โหมด host หน้าเว็บไม่ PUT เพราะค่านี้) · `hidden` มาตอนย่อด้วย · `shown` มาตอนกดคืนจากแถบงาน
+- ⚙ (host): แถว "หลังเปิดโปรไฟล์" แบบปุ่มแบ่งส่วน: ย่อลงแถบงาน · ซ่อนไปที่ถาด · ค้างไว้ (ค่าเริ่ม minimize) · settings.json `"afterOpen"` · นอกโหมด host เก็บผ่าน /api/settings ตามปกติ (ไม่แสดงในเมนู)
+
+**ทดสอบแล้ว (scratch เท่านั้น):** ลบตอนรัน = 409 · ปิดแล้วลบได้ · Chrome/Edge เปิดต่อได้ปกติ โปรไฟล์หายจากหน้าเลือกโปรไฟล์ และไม่ถูกสร้างใหม่ · กู้คืนแล้วกลับมาในหน้าเลือกโปรไฟล์ (ไฟล์ครบ) · ลบ/กู้ Default ของ Edge · ข้ามไดรฟ์ (subst) ไฟล์ 1843/64.9 MB ครบทั้งไปและกลับ (~3.7 วิ · server ตอบช้าระหว่างคัดลอก) · DryRun ไม่แตะไฟล์ · token/Host/Origin/body ผิด = 403/400
 
 ## 15. ห้ามทำ (ทุก agent)
 - ห้ามสร้าง/แก้ไฟล์นอกโฟลเดอร์ของตัวเองใน `chrome-hub\` (ยกเว้นโฟลเดอร์ทดสอบใน scratchpad ที่ได้รับ)

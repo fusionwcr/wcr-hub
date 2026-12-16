@@ -268,6 +268,11 @@ tr.drop .gname{color:var(--accent)}
 .toast{position:fixed;left:50%;bottom:52px;transform:translate(-50%,20px);background:#111827;color:#fff;padding:9px 16px;border-radius:9px;font-size:13px;opacity:0;transition:opacity .15s,transform .15s;pointer-events:none;display:flex;gap:8px;align-items:center;z-index:60;max-width:80%}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast .dot{background:#4ade80}
+.toast.act{pointer-events:auto;padding-right:8px}
+.toast .tact{border:0;background:rgba(255,255,255,.14);color:#fff;font:inherit;font-weight:600;padding:4px 10px;border-radius:6px;cursor:pointer;margin-left:6px;white-space:nowrap}
+.toast .tact:hover{background:rgba(255,255,255,.26)}
+.toast .tact .bi{width:14px;height:14px;vertical-align:-2px;margin-right:5px}
+.btn .bi{width:14px;height:14px}
 .toast.err .dot{background:#f87171}
 
 /* ---------- popover ลอย (แท็ก · สร้างโปรไฟล์) ---------- */
@@ -282,15 +287,24 @@ tr.drop .gname{color:var(--accent)}
 .tagpop .opt.on{background:transparent;font-weight:500}
 .tagpop .opt.on:hover,.tagpop .opt.on.kb{background:var(--hover)}
 .tagpop .newt{color:var(--accent)}
-.np{width:300px;padding:12px}
-.np-h{font-weight:600;font-size:13px;color:var(--ink2);margin:0 2px 10px}
-.np-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.np-b{display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 8px 12px;border:1.5px solid var(--line2);border-radius:var(--radius);background:var(--win);cursor:pointer;font-weight:600}
-.np-b svg{width:34px;height:34px}
-.np-b:hover:not(:disabled){border-color:var(--accent);background:var(--hover)}
-.np-b:disabled{opacity:.4;cursor:not-allowed;filter:grayscale(1)}
-.np-b.busy{opacity:.6;pointer-events:none}
-.np-g{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:13px;color:var(--ink2)}
+.np{width:340px;padding:12px;display:grid;gap:10px}
+.np-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.np-h{font-weight:600;font-size:13px;color:var(--ink2);margin:0 2px}
+.np-seg button{padding:4px 10px;font-size:12.5px;gap:6px}
+.np-seg button:disabled{opacity:.4;cursor:not-allowed;filter:grayscale(1)}
+.np-name{font-size:15px;padding:9px 11px}
+.np-cols{display:flex;flex-wrap:wrap;gap:7px;padding:0 1px}
+.np-c{width:22px;height:22px;border-radius:50%;border:0;padding:0;cursor:pointer;flex:none;display:grid;place-items:center;box-shadow:0 0 0 2px var(--win),0 0 0 3px transparent;transition:box-shadow .1s}
+.np-c:hover{box-shadow:0 0 0 2px var(--win),0 0 0 3px var(--line2)}
+.np-c.on{box-shadow:0 0 0 2px var(--win),0 0 0 3.5px var(--ink)}
+.np-c.none{background:var(--win);border:1.5px dashed var(--line2);color:var(--ink3)}
+.np-c.none svg{width:12px;height:12px}
+.np-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:2px}
+.np-pick{font-size:12px;color:var(--ink2);cursor:pointer;margin-right:auto;border-radius:4px;white-space:nowrap}
+.np-pick:hover{color:var(--accent);text-decoration:underline}
+.np-pick:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.np.busy .np-foot{opacity:.6;pointer-events:none}
+.np-g{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink2)}
 .np-g .combo{flex:1}
 .np-g .combo-btn{width:100%}
 
@@ -354,6 +368,8 @@ tr.drop .gname{color:var(--accent)}
 .tm-row .cnt{font-size:12px;color:var(--ink3);width:70px;text-align:right;flex:none}
 .tm-row .del{opacity:0;width:30px;height:30px}
 .tm-row:hover .del{opacity:1}
+.tm-row .pal{opacity:0;width:30px;height:30px}
+.tm-row:hover .pal,.tm-row .pal:focus-visible{opacity:1}
 .tm-row .del:hover{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,var(--win));background:color-mix(in srgb,var(--danger) 10%,var(--win))}
 .tm-row.confirm{background:color-mix(in srgb,var(--danger) 9%,var(--win))}
 .tm-row .ask{flex:1;font-size:13px}
@@ -427,3 +443,45 @@ pre.code{background:var(--sunken);border-radius:8px;padding:10px 12px;font:12px/
   .filters{padding-top:8px;padding-bottom:6px}
   .m-body{gap:12px}
 }
+
+/* ตัวอักษรบนวงกลมโปรไฟล์: พื้นสีอ่อน → ตัวเข้ม (เห็นชัด) */
+.av.lt{color:#1f2937;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1)}
+
+/* ลบโปรไฟล์ (ข้อ 18) */
+.lnk-del{margin-right:auto;border:0;background:transparent;color:var(--ink3);font:inherit;font-size:13px;display:inline-flex;align-items:center;gap:6px;padding:6px 8px;border-radius:calc(var(--radius) - 3px);cursor:pointer}
+.lnk-del svg{width:15px;height:15px}
+.lnk-del:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--win))}
+.dl{width:min(460px,92%)}
+.dl-body{gap:12px;padding-bottom:4px}
+.dl-txt{margin:0;line-height:1.6}
+.dl-txt .sub{font-size:12.5px;color:var(--ink2)}
+.dl-def,.dl-run{display:flex;gap:10px;align-items:flex-start;border-radius:calc(var(--radius) - 1px);padding:10px 12px;font-size:13px;line-height:1.55}
+.dl-def{background:color-mix(in srgb,var(--danger) 9%,var(--win));border:1px solid color-mix(in srgb,var(--danger) 30%,var(--win));cursor:pointer}
+.dl-run{background:color-mix(in srgb,#d97706 11%,var(--win));border:1px solid color-mix(in srgb,#d97706 35%,var(--win))}
+.dl-wi{flex:none;width:18px;height:18px;margin-top:1px;color:var(--danger)}
+.dl-run .dl-wi{color:#d97706}
+.dl-wi svg{width:18px;height:18px}
+.dl-chk{display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-weight:600}
+.dl-chk input{width:16px;height:16px;accent-color:var(--danger);margin:0}
+.dl-st{margin-right:auto;align-self:center;font-size:12px;color:var(--ink3);display:inline-flex;align-items:center;gap:6px}
+.dl-st.live::before{content:"";width:7px;height:7px;border-radius:50%;background:#d97706;animation:blink 1.2s ease-in-out infinite}
+@keyframes blink{50%{opacity:.25}}
+
+/* ถังขยะโปรไฟล์ */
+.tr{width:min(520px,92%)}
+.tr-body{gap:6px;min-height:90px;max-height:60vh}
+.tr-row{display:flex;align-items:center;gap:10px;padding:8px 6px;border-bottom:1px solid var(--line)}
+.tr-row:last-child{border-bottom:0}
+.tr-row .bi{width:20px;height:20px;flex:none}
+.tr-row .tr-t{flex:1;min-width:0}
+.tr-row .tr-n{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-row .sub{font-size:12px;color:var(--ink3)}
+.tr-row .tr-msg{font-size:12px;color:#b45309}
+.tr-empty{color:var(--ink3);text-align:center;padding:26px 0}
+.opt .trn{font-size:12px;color:var(--ink3)}
+
+/* ⚙ หลังเปิดโปรไฟล์ (โหมด host) */
+.opt.segrow{flex-wrap:wrap;gap:6px 10px;cursor:default;white-space:normal}
+.opt.segrow:hover{background:transparent}
+.opt.segrow .seg{width:100%;display:flex}
+.opt.segrow .seg button{flex:1;justify-content:center;padding:5px 6px;font-size:12px}

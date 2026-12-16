@@ -6,6 +6,7 @@
   hub.ps1 [-AppRoot <dir>] [-DataRoot <dir>] [-NoBrowser] [-Port <n>] [-DryRun] [-HostPid <n>]
   -HostPid = โหมดหน้าต่างลอย (§16): WcrHub.exe อ่านบรรทัด URL= จาก stdout · server ดับเมื่อ host หาย
   ทดสอบ fallback แบบ TcpListener: ตั้ง env WCRHUB_FORCE_TCP=1 ก่อนรัน
+  ทดสอบสร้าง/ลบโปรไฟล์กับ user-data-dir ชั่วคราว: env WCRHUB_CHROME_USERDATA / WCRHUB_EDGE_USERDATA = โฟลเดอร์ (DESIGN §18)
 #>
 [CmdletBinding()]
 param(
@@ -296,6 +297,22 @@ $script:Browsers = @{
   chrome = @{ Name = 'chrome'; UserData = [IO.Path]::Combine($env:LOCALAPPDATA, 'Google\Chrome\User Data') }
   edge   = @{ Name = 'edge';   UserData = [IO.Path]::Combine($env:LOCALAPPDATA, 'Microsoft\Edge\User Data') }
 }
+$script:DefaultUd = @{ chrome = [string]$script:Browsers.chrome.UserData; edge = [string]$script:Browsers.edge.UserData }
+# ทดสอบเท่านั้น: ชี้ server ไปที่ user-data-dir ชั่วคราว (DESIGN §18) · ตั้งแล้วทุกการเปิด browser จะใส่ --user-data-dir ให้ด้วย
+# → ไม่มีทางเผลอเปิด/แก้ Chrome/Edge จริงระหว่างเทส
+$script:UdOverride = @{}
+foreach ($ov in @(@('chrome', 'WCRHUB_CHROME_USERDATA'), @('edge', 'WCRHUB_EDGE_USERDATA'))) {
+  $ovv = [Environment]::GetEnvironmentVariable($ov[1])
+  if ($ovv) {
+    $ovFull = [IO.Path]::GetFullPath($ovv).TrimEnd('\')
+    $script:Browsers[$ov[0]].UserData = $ovFull; $script:UdOverride[$ov[0]] = $ovFull
+    Write-HubLog ("TEST override " + $ov[0] + " user-data=" + $ovFull)
+  }
+}
+function Get-UdArgs([string]$bn) {
+  if ($script:UdOverride.ContainsKey($bn)) { return , ([string[]]@('--user-data-dir="' + $script:UdOverride[$bn] + '"')) }
+  return , ([string[]]@())
+}
 $script:CachePath = [IO.Path]::Combine($DataRoot, 'cache.json')
 $script:Cache = $null; $script:CacheDirty = $false
 $script:LsMem = @{}
@@ -584,7 +601,7 @@ function Read-ProfileTarget($req) {
   if (-not ($bn -is [string]) -or ($bn -cne 'chrome' -and $bn -cne 'edge')) { return @{ Resp = (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') } }
   if (-not ($dir -is [string]) -or $dir.Length -eq 0 -or $dir.Length -gt 100 -or $dir.Contains('"') -or $dir.StartsWith('-')) { return @{ Resp = (New-ErrResp 400 'dir ไม่ถูกต้อง') } }
   $ls = Get-LocalState $bn
-  if ($null -eq $ls -or -not $ls.Dirs.Contains($dir)) { return @{ Resp = (New-ErrResp 400 'ไม่พบโปรไฟล์นี้') } }
+  if ($null -eq $ls -or -not $ls.Dirs.Contains($dir)) { return @{ Resp = (New-ErrResp 400 'ไม่พบโปรไฟล์นี้'); Bn = [string]$bn; NotFound = $true } }
   return @{ Obj = $o; Bn = [string]$bn; Dir = [string]$dir }
 }
 
@@ -604,6 +621,7 @@ function Invoke-Open($req) {
   $exe = Find-BrowserExe $bn
   if (-not $exe) { return (New-ErrResp 400 'ไม่ได้ติดตั้ง browser นี้') }
   $argList = [System.Collections.Generic.List[string]]::new()
+  $argList.AddRange((Get-UdArgs $bn))
   $argList.Add('--profile-directory="' + $dir + '"')
   foreach ($u in $ul) { $argList.Add('"' + $u + '"') }
   $arr = $argList.ToArray()
@@ -624,6 +642,7 @@ function Invoke-OpenSettings($req) {
   if (-not $exe) { return (New-ErrResp 400 'ไม่ได้ติดตั้ง browser นี้') }
   $page = [string]$script:SettingsPage[$bn]
   $argList = [System.Collections.Generic.List[string]]::new()
+  $argList.AddRange((Get-UdArgs $bn))
   $argList.Add('--profile-directory="' + $dir + '"')
   if ($script:SettingsOnCmdLine) { $argList.Add('"' + $page + '"') }
   $arr = $argList.ToArray()
@@ -631,15 +650,15 @@ function Invoke-OpenSettings($req) {
   return (New-LaunchResp $exe $arr ([ordered]@{ page = $page; direct = [bool]$script:SettingsOnCmdLine }))
 }
 
-function Invoke-NewProfile($req) {
-  $j = Read-BodyJson $req
-  if (-not $j.Ok) { return (New-ErrResp 400 $j.Err) }
-  $o = $j.Obj
-  if (-not ($o -is [Collections.IDictionary])) { return (New-ErrResp 400 'ต้องเป็น object') }
-  $bn = $o['browser']
-  if (-not ($bn -is [string]) -or ($bn -cne 'chrome' -and $bn -cne 'edge')) { return (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') }
-  $exe = Find-BrowserExe $bn
-  if (-not $exe) { return (New-ErrResp 400 'ไม่ได้ติดตั้ง browser นี้') }
+# สร้างโปรไฟล์ใหม่ (DESIGN §13 + §18)
+#  { browser, name, color? }  → "named": จองโฟลเดอร์ Profile N ใหม่ + เขียน Preferences ตั้งชื่อ/สีไว้ก่อน แล้วเปิด
+#                                ทดลองแล้ว Chrome 158 / Edge 159 รับชื่อ+สีจาก Preferences ตอนโหลดโปรไฟล์ที่ยังไม่อยู่ใน Local State
+#                                (ทั้งตอน browser ปิดอยู่และรันอยู่) → ไม่มี "คนที่ 1" โผล่อีก
+#  { browser:"chrome", mode:"picker" } → เปิดหน้า "เลือกโปรไฟล์" ของ Chrome เอง (มีปุ่ม Add → หน้าตั้งชื่อ+ธีมของ Chrome)
+#                                ได้เฉพาะ Chrome ที่เปิด "Show on startup" ไว้ (profile.show_picker_on_startup ≠ false) · Edge ไม่มีทางเปิดจาก command line
+#  { browser }                  → แบบเดิม (เปิด --profile-directory ว่าง → browser ตั้งชื่อเอง) · เก็บไว้ให้ UI เก่า
+$script:NameBad = [regex]::new('[\p{Cc}  ]')
+function Get-NextProfileDir([string]$bn) {
   $ud = $script:Browsers[$bn].UserData
   $max = 0
   $ls = Get-LocalState $bn
@@ -652,10 +671,407 @@ function Invoke-NewProfile($req) {
       if ($mm.Success) { $n = [int]$mm.Groups[1].Value; if ($n -gt $max) { $max = $n } }
     }
   }
-  $dir = 'Profile ' + ($max + 1)
-  $arr = [string[]]@('--profile-directory="' + $dir + '"')
-  [void](Invoke-Launch $exe $arr "new-profile $bn|$dir")
-  return (New-LaunchResp $exe $arr ([ordered]@{ key = "$bn|$dir"; dir = $dir }))
+  # โฟลเดอร์ใน trash ของ hub ก็นับ (กันเลขซ้ำกับโปรไฟล์ที่ลบไปแล้วยังกู้คืนได้)
+  if ([IO.Directory]::Exists($script:TrashDir)) {
+    foreach ($d in [IO.Directory]::GetDirectories($script:TrashDir, "$bn-Profile_*")) {
+      $mm = [regex]::Match([IO.Path]::GetFileName($d), '^[a-z]+-Profile_(\d{1,6})-')
+      if ($mm.Success) { $n = [int]$mm.Groups[1].Value; if ($n -gt $max) { $max = $n } }
+    }
+  }
+  return ('Profile ' + ($max + 1))
+}
+
+function Invoke-NewProfile($req) {
+  $j = Read-BodyJson $req
+  if (-not $j.Ok) { return (New-ErrResp 400 $j.Err) }
+  $o = $j.Obj
+  if (-not ($o -is [Collections.IDictionary])) { return (New-ErrResp 400 'ต้องเป็น object') }
+  $bn = $o['browser']
+  if (-not ($bn -is [string]) -or ($bn -cne 'chrome' -and $bn -cne 'edge')) { return (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') }
+  $exe = Find-BrowserExe $bn
+  if (-not $exe) { return (New-ErrResp 400 'ไม่ได้ติดตั้ง browser นี้') }
+  $mode = $o['mode']
+  if ($null -ne $mode -and -not ($mode -is [string] -and ($mode -ceq 'picker' -or $mode -ceq 'named'))) { return (New-ErrResp 400 'mode ต้องเป็น picker หรือ named') }
+
+  if ($mode -ceq 'picker') {
+    if ($bn -cne 'chrome') { return (New-ErrResp 400 'Edge ไม่มีหน้าเลือกโปรไฟล์ที่เปิดจากภายนอกได้') }
+    # หน้า picker ขึ้นเมื่อเปิด chrome.exe เปล่าๆ (ไม่มี --profile-directory / URL) และ Chrome เปิด "Show on startup" ไว้
+    $lsPath = [IO.Path]::Combine($script:Browsers[$bn].UserData, 'Local State')
+    $pickerOn = $true
+    try { if ([regex]::IsMatch((Read-SharedText $lsPath), '"show_picker_on_startup"\s*:\s*false')) { $pickerOn = $false } } catch { }
+    if (-not $pickerOn) {
+      Initialize-Json
+      return (New-JsonResp 409 ($script:Js.Serialize([ordered]@{ error = 'Chrome ปิด "แสดงหน้าเลือกโปรไฟล์ตอนเปิด" ไว้ → ใช้แบบตั้งชื่อใน WCR Hub แทน'; pickerOff = $true })))
+    }
+    $arr = [string[]](Get-UdArgs $bn)
+    [void](Invoke-Launch $exe $arr "new-profile picker $bn")
+    return (New-LaunchResp $exe $arr ([ordered]@{ mode = 'picker' }))
+  }
+
+  $name = $o['name']; $color = $o['color']
+  if ($null -eq $name -and $mode -cne 'named') {
+    # แบบเดิม (ไม่มีชื่อ)
+    $dir = Get-NextProfileDir $bn
+    $arr = [string[]]((Get-UdArgs $bn) + @('--profile-directory="' + $dir + '"'))
+    [void](Invoke-Launch $exe $arr "new-profile $bn|$dir")
+    return (New-LaunchResp $exe $arr ([ordered]@{ key = "$bn|$dir"; dir = $dir; mode = 'plain' }))
+  }
+  if (-not ($name -is [string])) { return (New-ErrResp 400 'ต้องใส่ชื่อโปรไฟล์') }
+  $name = $name.Trim()
+  if ($name.Length -eq 0 -or $name.Length -gt 60 -or $script:NameBad.IsMatch($name)) { return (New-ErrResp 400 'ชื่อโปรไฟล์ต้องยาว 1–60 ตัว และไม่มีอักขระควบคุม') }
+  $argb = $null
+  if ($null -ne $color) {
+    if (-not ($color -is [string]) -or -not [regex]::IsMatch($color, '^#[0-9a-fA-F]{6}\z')) { return (New-ErrResp 400 'สีต้องเป็น #rrggbb') }
+    # สี → int ARGB มีเครื่องหมาย (แบบที่ Chrome/Edge เก็บ)
+    $argb = [long](4278190080 + [Convert]::ToInt32($color.Substring(1), 16)) - 4294967296
+  }
+  $dir = Get-NextProfileDir $bn
+  $ud = $script:Browsers[$bn].UserData
+  $pdir = [IO.Path]::Combine($ud, $dir)
+  $ls = Get-LocalState $bn
+  if ([IO.Directory]::Exists($pdir) -or ($null -ne $ls -and $ls.Dirs.Contains($dir))) { return (New-ErrResp 409 'โฟลเดอร์โปรไฟล์ถูกใช้แล้ว ลองใหม่อีกครั้ง') }
+  # Preferences ขั้นต่ำ — คีย์ที่ทดลองแล้วว่า browser รับ (ดู DESIGN §18)
+  $pref = [ordered]@{ profile = [ordered]@{ name = $name; using_default_name = $false } }
+  if ($null -ne $argb) {
+    if ($bn -ceq 'chrome') {
+      $pref.browser = [ordered]@{ theme = [ordered]@{ user_color2 = $argb; color_variant2 = 1; follows_system_colors = $false } }
+      $pref.extensions = [ordered]@{ theme = [ordered]@{ id = 'user_color_theme_id' } }
+    } else {
+      $pref.autogenerated = [ordered]@{ theme = [ordered]@{ color = $argb } }
+      $pref.extensions = [ordered]@{ theme = [ordered]@{ id = 'autogenerated_theme_id' } }
+    }
+  }
+  $prefJson = ConvertTo-HubJson $pref
+  $arr = [string[]]((Get-UdArgs $bn) + @('--profile-directory="' + $dir + '"'))
+  if ($DryRun) {
+    Write-HubLog ("DRYRUN new-profile named $bn|$dir would write " + $pdir + '\Preferences ' + $prefJson)
+  } else {
+    # สร้างเฉพาะในโฟลเดอร์ใหม่ที่ยังไม่มี · CreateNew = ถ้ามีไฟล์อยู่แล้ว (ชนกันพอดี) ล้มเลย ไม่เขียนทับ
+    $dinfo = [IO.Directory]::CreateDirectory($pdir)
+    try {
+      $fs = [IO.FileStream]::new([IO.Path]::Combine($pdir, 'Preferences'), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+      try { $pb = $script:Utf8.GetBytes($prefJson); $fs.Write($pb, 0, $pb.Length) } finally { $fs.Dispose() }
+    } catch {
+      Write-HubLog ('new-profile prefs write failed: ' + $_.Exception.Message)
+      try { if (@([IO.Directory]::GetFileSystemEntries($pdir)).Count -eq 0) { [IO.Directory]::Delete($pdir) } } catch { }
+      return (New-ErrResp 409 'สร้างโฟลเดอร์โปรไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง')
+    }
+    Write-HubLog ("new-profile named $bn|$dir prefs written")
+  }
+  [void](Invoke-Launch $exe $arr "new-profile named $bn|$dir")
+  $extra = [ordered]@{ key = "$bn|$dir"; dir = $dir; name = $name; mode = 'named' }
+  if ($null -ne $color) { $extra.color = $color.ToLowerInvariant() }
+  if ($DryRun) { $extra.prefs = $prefJson }
+  return (New-LaunchResp $exe $arr $extra)
+}
+
+# =====================================================================
+#  ลบ / กู้คืนโปรไฟล์ (DESIGN §18) — ทำได้เฉพาะตอน browser นั้น "ปิดสนิท"
+#  Chrome/Edge ถือ Local State ไว้ในหน่วยความจำแล้วเขียนทับตอนรัน → แก้ตอนรัน = ถูกเขียนทับ/พัง
+# =====================================================================
+$script:TrashDir = [IO.Path]::Combine($DataRoot, 'trash')
+$script:TrashIdRx = '^(chrome|edge)-[A-Za-z0-9_.-]{1,80}-\d{8}-\d{6}(-\d{1,3})?\z'
+$script:TrashDays = 30
+$script:ProcName = @{ chrome = 'chrome'; edge = 'msedge' }
+$script:MgmtLoaded = $false
+
+function New-JsonObjResp([int]$status, $obj) { return (New-JsonResp $status (ConvertTo-HubJson $obj)) }
+
+# ค่า --user-data-dir จาก command line (รองรับ --user-data-dir="x y" · "--user-data-dir=x y" · --user-data-dir=x)
+function Get-UdFromCmd([string]$cmd) {
+  $i = $cmd.IndexOf('--user-data-dir=', [StringComparison]::OrdinalIgnoreCase)
+  if ($i -lt 0) { return $null }
+  $s = $i + 16
+  if ($i -gt 0 -and $cmd[$i - 1] -eq '"') { $e = $cmd.IndexOf('"', $s); if ($e -lt 0) { $e = $cmd.Length }; return $cmd.Substring($s, $e - $s) }
+  if ($s -lt $cmd.Length -and $cmd[$s] -eq '"') { $e = $cmd.IndexOf('"', $s + 1); if ($e -lt 0) { $e = $cmd.Length }; return $cmd.Substring($s + 1, $e - $s - 1) }
+  $e = $cmd.IndexOf(' ', $s); if ($e -lt 0) { $e = $cmd.Length }
+  return $cmd.Substring($s, $e - $s)
+}
+function Test-SamePath([string]$a, [string]$b) {
+  try { $a = [IO.Path]::GetFullPath($a.Trim()).TrimEnd('\') } catch { return $false }
+  return [string]::Equals($a, $b.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
+}
+# pid ของ process หลัก (ไม่มี --type=) ที่ใช้ user-data-dir เดียวกับที่ hub ดูแล
+# ไม่สน process ที่ใช้ user-data-dir อื่น (บอท · หน้าต่าง WCR Hub) · msedgewebview2 ชื่อไม่ตรงอยู่แล้ว
+# อ่าน command line ไม่ได้ (สิทธิ์ต่าง) → ถือว่ารันอยู่ (ปลอดภัยไว้ก่อน)
+function Get-BrowserMainPids([string]$bn) {
+  $name = $script:ProcName[$bn]
+  $ps = [Diagnostics.Process]::GetProcessesByName($name)
+  $cnt = $ps.Count
+  foreach ($p in $ps) { $p.Dispose() }
+  if ($cnt -eq 0) { return , ([int[]]@()) }
+  if (-not $script:MgmtLoaded) { [void][Reflection.Assembly]::Load('System.Management, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a'); $script:MgmtLoaded = $true }
+  $ud = [string]$script:Browsers[$bn].UserData; $def = [string]$script:DefaultUd[$bn]
+  $out = [System.Collections.Generic.List[int]]::new()
+  $q = [System.Management.ManagementObjectSearcher]::new("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='$name.exe'")
+  try {
+    foreach ($mo in $q.Get()) {
+      $cmd = [string]$mo['CommandLine']; $procId = [int]$mo['ProcessId']
+      $mo.Dispose()
+      if (-not $cmd) { $out.Add($procId); continue }
+      if ($cmd.IndexOf(' --type=', [StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+      $u = Get-UdFromCmd $cmd
+      if ($null -eq $u) { if ([string]::Equals($def, $ud, [StringComparison]::OrdinalIgnoreCase)) { $out.Add($procId) } }
+      elseif (Test-SamePath $u $ud) { $out.Add($procId) }
+    }
+  } finally { $q.Dispose() }
+  return , ($out.ToArray())
+}
+function Test-BrowserRunning([string]$bn) { return ((Get-BrowserMainPids $bn).Count -gt 0) }
+function New-RunningResp([string]$bn) {
+  $label = 'Chrome'; if ($bn -ceq 'edge') { $label = 'Edge' }
+  return (New-JsonObjResp 409 ([ordered]@{ error = "ปิด $label ทุกหน้าต่างก่อน แล้วลองอีกครั้ง"; running = $true; browser = $bn }))
+}
+
+# dir ต้องเป็นชื่อโฟลเดอร์ชั้นเดียวใต้ User Data (กัน path หลุด แม้ key จะมาจาก Local State)
+function Test-SafeDirName([string]$dir) {
+  if (-not $dir -or $dir.Length -gt 100 -or $dir -eq '.' -or $dir -eq '..') { return $false }
+  if ($dir.IndexOfAny([char[]]'\/:*?"<>|') -ge 0 -or $script:NameBad.IsMatch($dir)) { return $false }
+  return $true
+}
+
+function Read-LocalStateObj([string]$bn) {
+  $path = [IO.Path]::Combine($script:Browsers[$bn].UserData, 'Local State')
+  if (-not [IO.File]::Exists($path)) { throw 'ไม่พบ Local State' }
+  Initialize-Json
+  $o = $script:Js.DeserializeObject((Read-SharedText $path))
+  if (-not ($o -is [Collections.IDictionary]) -or -not ($o['profile'] -is [Collections.IDictionary]) -or -not ($o['profile']['info_cache'] -is [Collections.IDictionary])) { throw 'Local State รูปแบบไม่ถูกต้อง' }
+  return @{ Path = $path; Obj = $o }
+}
+# เขียน Local State แบบ atomic (UTF-8 ไม่มี BOM) · ตรวจว่า parse กลับได้ก่อนเขียน
+function Write-LocalStateObj([string]$path, $obj) {
+  $json = $script:Js.Serialize($obj)
+  $chk = $script:Js.DeserializeObject($json)
+  if (-not ($chk['profile']['info_cache'] -is [Collections.IDictionary])) { throw 'serialize Local State ผิดพลาด' }
+  $tmp = $path + '.wcrhub-tmp'
+  [IO.File]::WriteAllText($tmp, $json, $script:Utf8)
+  try { [IO.File]::Replace($tmp, $path, [NullString]::Value) }
+  catch { [IO.File]::Copy($tmp, $path, $true); [IO.File]::Delete($tmp) }
+}
+function Get-ArrayWithout($arr, [string]$v) {
+  $l = [System.Collections.Generic.List[object]]::new()
+  if ($arr -is [Collections.IList] -and -not ($arr -is [string])) { foreach ($x in $arr) { if (-not ($x -is [string] -and $x -ceq $v)) { $l.Add($x) } } }
+  return , ($l.ToArray())
+}
+function Get-DirStats([string]$d) {
+  $n = 0; [long]$sz = 0
+  foreach ($f in [IO.Directory]::EnumerateFiles($d, '*', [IO.SearchOption]::AllDirectories)) { $n++; $sz += ([IO.FileInfo]::new($f)).Length }
+  return @{ N = $n; S = $sz }
+}
+# ย้ายโฟลเดอร์ (ไดรฟ์เดียวกัน = rename ทันที) · ข้ามไดรฟ์ = คัดลอก → เทียบจำนวนไฟล์+ขนาด → ค่อยลบต้นทาง
+function Move-DirSafe([string]$src, [string]$dst) {
+  $sr = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($src)); $dr = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($dst))
+  if ([string]::Equals($sr, $dr, [StringComparison]::OrdinalIgnoreCase)) { [IO.Directory]::Move($src, $dst); return 'move' }
+  $a = Get-DirStats $src
+  foreach ($d in [IO.Directory]::GetDirectories($src, '*', [IO.SearchOption]::AllDirectories)) { [void][IO.Directory]::CreateDirectory($dst + $d.Substring($src.Length)) }
+  [void][IO.Directory]::CreateDirectory($dst)
+  foreach ($f in [IO.Directory]::GetFiles($src, '*', [IO.SearchOption]::AllDirectories)) { [IO.File]::Copy($f, $dst + $f.Substring($src.Length), $false) }
+  $b = Get-DirStats $dst
+  if ($a.N -ne $b.N -or $a.S -ne $b.S) { try { [IO.Directory]::Delete($dst, $true) } catch { }; throw "คัดลอกไม่ครบ ($($a.N)/$($a.S) → $($b.N)/$($b.S))" }
+  [IO.Directory]::Delete($src, $true)
+  return 'copy'
+}
+
+function Get-DataObj {
+  Initialize-Json
+  $o = $script:Js.DeserializeObject((Get-DataText))
+  if (-not ($o -is [Collections.IDictionary])) { $o = $script:Js.DeserializeObject($script:DefaultData) }
+  if (-not ($o['profiles'] -is [Collections.IDictionary])) { $o['profiles'] = $script:DictType::new() }
+  return $o
+}
+
+# POST /api/delete-profile { browser, dir, force? }
+function Invoke-DeleteProfile($req) {
+  $t = Read-ProfileTarget $req
+  if ($t.Resp) {
+    # โปรไฟล์ที่เพิ่งสร้างตอน browser รันอยู่ยังไม่ถูกเขียนลง Local State → ตอบว่า "ปิด browser ก่อน" แทน "ไม่พบ"
+    if ($t.NotFound -and (Test-BrowserRunning $t.Bn)) { return (New-RunningResp $t.Bn) }
+    return $t.Resp
+  }
+  $bn = $t.Bn; $dir = $t.Dir; $key = "$bn|$dir"
+  if (-not (Test-SafeDirName $dir)) { return (New-ErrResp 400 'dir ไม่ถูกต้อง') }
+  $ud = [string]$script:Browsers[$bn].UserData
+  $pdir = [IO.Path]::Combine($ud, $dir)
+  if (-not [string]::Equals([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($pdir)), $ud, [StringComparison]::OrdinalIgnoreCase)) { return (New-ErrResp 400 'dir ไม่ถูกต้อง') }
+  # Default = โปรไฟล์แรกของ browser มักมีข้อมูลหลัก → ต้องส่ง force:true มาด้วย (UI เตือนหนักกว่า)
+  if ($dir -ceq 'Default' -and -not ($t.Obj['force'] -is [bool] -and $t.Obj['force'])) {
+    return (New-JsonObjResp 409 ([ordered]@{ error = 'นี่คือโปรไฟล์หลัก (Default) ของ browser — ยืนยันอีกครั้งถ้าจะลบจริง'; needForce = $true }))
+  }
+  if (Test-BrowserRunning $bn) { return (New-RunningResp $bn) }
+  $ls = Read-LocalStateObj $bn
+  $ic = $ls.Obj['profile']['info_cache']
+  if (-not $ic.ContainsKey($dir)) { return (New-ErrResp 400 'ไม่พบโปรไฟล์นี้') }
+  if ($ic.Count -le 1) { return (New-ErrResp 400 'ลบโปรไฟล์สุดท้ายของ browser ไม่ได้') }
+
+  $stamp = [DateTime]::Now.ToString('yyyyMMdd-HHmmss')
+  $safe = [regex]::Replace($dir, '[^A-Za-z0-9_.-]', '_'); if ($safe.Length -gt 60) { $safe = $safe.Substring(0, 60) }
+  $tid = "$bn-$safe-$stamp"; $k = 1
+  while ([IO.Directory]::Exists([IO.Path]::Combine($script:TrashDir, $tid))) { $k++; $tid = "$bn-$safe-$stamp-$k" }
+  $tpath = [IO.Path]::Combine($script:TrashDir, $tid)
+  $hasFolder = [IO.Directory]::Exists($pdir)
+
+  $prof = $ls.Obj['profile']
+  $order = $prof['profiles_order']; $orderIdx = -1
+  if ($order -is [Collections.IList]) { for ($i = 0; $i -lt $order.Count; $i++) { if ([string]$order[$i] -ceq $dir) { $orderIdx = $i; break } } }
+  $entry = $ic[$dir]
+  $data = Get-DataObj
+  $notes = $null
+  if ($data['profiles'].ContainsKey($key)) { $notes = $data['profiles'][$key] }
+
+  if ($DryRun) {
+    Write-HubLog ("DRYRUN delete-profile $key → $tpath (folder=$hasFolder)")
+    return (New-JsonObjResp 200 ([ordered]@{ ok = $true; dryRun = $true; key = $key; trashId = $tid; trashPath = $tpath; moveFrom = $pdir; folder = $hasFolder; hubNotes = ($null -ne $notes) }))
+  }
+
+  [void][IO.Directory]::CreateDirectory($tpath)
+  # 1) สำรอง Local State ทั้งไฟล์ (ไบต์ต่อไบต์) + meta สำหรับกู้คืน
+  [IO.File]::Copy($ls.Path, [IO.Path]::Combine($tpath, 'LocalState.json'), $false)
+  $meta = [ordered]@{
+    v = 1; trashId = $tid; browser = $bn; dir = $dir; key = $key; name = [string]$entry['name']
+    deletedAt = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); userData = $ud
+    folder = $hasFolder; orderIndex = $orderIdx; wasLastUsed = ([string]$prof['last_used'] -ceq $dir)
+    infoCache = $entry; hubNotes = $notes
+  }
+  Write-AtomicText ([IO.Path]::Combine($tpath, 'meta.json')) (ConvertTo-HubJson $meta) $false
+  # 2) ย้ายโฟลเดอร์โปรไฟล์ (ก่อนแก้ Local State · ย้ายไม่ได้ = ยังไม่มีอะไรเปลี่ยน)
+  $how = 'none'
+  if ($hasFolder) {
+    if (Test-BrowserRunning $bn) { [IO.Directory]::Delete($tpath, $true); return (New-RunningResp $bn) }
+    try { $how = Move-DirSafe $pdir ([IO.Path]::Combine($tpath, 'profile')) }
+    catch {
+      Write-HubLog ("delete-profile move failed $key : " + $_.Exception.Message)
+      try { [IO.Directory]::Delete($tpath, $true) } catch { }
+      return (New-ErrResp 409 'ย้ายโฟลเดอร์โปรไฟล์ไม่ได้ (มีโปรแกรมเปิดไฟล์อยู่?) — ปิด browser แล้วลองใหม่')
+    }
+  }
+  # 3) แก้ Local State: เอา key ออกจาก info_cache / profiles_order / last_active_profiles · last_used ชี้ไปโปรไฟล์อื่น
+  try {
+    [void]$ic.Remove($dir)
+    if ($prof.ContainsKey('profiles_order')) { $prof['profiles_order'] = Get-ArrayWithout $prof['profiles_order'] $dir }
+    if ($prof.ContainsKey('last_active_profiles')) { $prof['last_active_profiles'] = Get-ArrayWithout $prof['last_active_profiles'] $dir }
+    $vg = $ls.Obj['variations_google_groups']
+    if ($vg -is [Collections.IDictionary] -and $vg.ContainsKey($dir)) { [void]$vg.Remove($dir) }
+    if ([string]$prof['last_used'] -ceq $dir) {
+      $nu = $null
+      foreach ($x in @($prof['profiles_order'])) { if ($x -is [string] -and $ic.ContainsKey($x)) { $nu = $x; break } }
+      if (-not $nu) { foreach ($x in $ic.Keys) { $nu = [string]$x; break } }
+      $prof['last_used'] = $nu
+    }
+    Write-LocalStateObj $ls.Path $ls.Obj
+  } catch {
+    Write-HubLog ("delete-profile local state failed $key : " + $_.Exception.Message + ' → rollback')
+    if ($how -ne 'none') { try { [void](Move-DirSafe ([IO.Path]::Combine($tpath, 'profile')) $pdir) } catch { Write-HubLog ('ROLLBACK FAILED: ' + $_.Exception.Message) } }
+    try { [IO.File]::Copy([IO.Path]::Combine($tpath, 'LocalState.json'), $ls.Path, $true) } catch { }
+    return (New-ErrResp 500 'แก้ Local State ไม่สำเร็จ — คืนค่าเดิมแล้ว')
+  }
+  # 4) โน้ตของ hub (profiles.json) — เก็บไว้ใน meta แล้ว เอาออกจากไฟล์
+  if ($null -ne $notes) {
+    [void]$data['profiles'].Remove($key)
+    Write-AtomicText ([IO.Path]::Combine($DataRoot, 'profiles.json')) (ConvertTo-HubJson $data) $true
+  }
+  Write-HubLog ("delete-profile $key → trash $tid ($how)")
+  return (New-JsonObjResp 200 ([ordered]@{ ok = $true; key = $key; trashId = $tid; trashPath = $tpath }))
+}
+
+function Read-TrashMeta([string]$tid) {
+  if (-not ($tid -is [string]) -or -not [regex]::IsMatch($tid, $script:TrashIdRx)) { return $null }
+  $tp = [IO.Path]::Combine($script:TrashDir, $tid)
+  $mp = [IO.Path]::Combine($tp, 'meta.json')
+  if (-not [IO.File]::Exists($mp)) { return $null }
+  Initialize-Json
+  try { $m = $script:Js.DeserializeObject((Read-SharedText $mp)) } catch { return $null }
+  if (-not ($m -is [Collections.IDictionary])) { return $null }
+  return @{ Path = $tp; M = $m }
+}
+
+# POST /api/restore-profile { trashId }
+function Invoke-RestoreProfile($req) {
+  $j = Read-BodyJson $req
+  if (-not $j.Ok) { return (New-ErrResp 400 $j.Err) }
+  if (-not ($j.Obj -is [Collections.IDictionary])) { return (New-ErrResp 400 'ต้องเป็น object') }
+  $tm = Read-TrashMeta $j.Obj['trashId']
+  if ($null -eq $tm) { return (New-ErrResp 404 'ไม่พบรายการในถังขยะ') }
+  $m = $tm.M
+  $bn = [string]$m['browser']; $dir = [string]$m['dir']; $key = "$bn|$dir"
+  if (($bn -cne 'chrome' -and $bn -cne 'edge') -or -not (Test-SafeDirName $dir) -or -not ($m['infoCache'] -is [Collections.IDictionary])) { return (New-ErrResp 400 'ข้อมูลในถังขยะเสีย') }
+  $ud = [string]$script:Browsers[$bn].UserData
+  if (-not [string]::Equals([string]$m['userData'], $ud, [StringComparison]::OrdinalIgnoreCase)) { return (New-ErrResp 409 'รายการนี้มาจากที่เก็บข้อมูล browser อื่น กู้คืนที่นี่ไม่ได้') }
+  $pdir = [IO.Path]::Combine($ud, $dir)
+  $src = [IO.Path]::Combine($tm.Path, 'profile')
+  $hasFolder = [IO.Directory]::Exists($src)
+  if (Test-BrowserRunning $bn) { return (New-RunningResp $bn) }
+  $ls = Read-LocalStateObj $bn
+  $ic = $ls.Obj['profile']['info_cache']
+  if ($ic.ContainsKey($dir) -or [IO.Directory]::Exists($pdir)) { return (New-ErrResp 409 "มีโปรไฟล์โฟลเดอร์ '$dir' อยู่แล้ว กู้คืนทับไม่ได้") }
+  if ($DryRun) {
+    Write-HubLog ("DRYRUN restore-profile $key from " + $tm.Path)
+    return (New-JsonObjResp 200 ([ordered]@{ ok = $true; dryRun = $true; key = $key; dir = $dir; moveFrom = $src; moveTo = $pdir; folder = $hasFolder }))
+  }
+  $how = 'none'
+  if ($hasFolder) {
+    try { $how = Move-DirSafe $src $pdir }
+    catch { Write-HubLog ("restore move failed $key : " + $_.Exception.Message); return (New-ErrResp 409 'ย้ายโฟลเดอร์กลับไม่ได้ — ลองใหม่อีกครั้ง') }
+  }
+  try {
+    $prof = $ls.Obj['profile']
+    $ic[$dir] = $m['infoCache']
+    $ord = [System.Collections.Generic.List[object]]::new()
+    if ($prof['profiles_order'] -is [Collections.IList]) { foreach ($x in $prof['profiles_order']) { if (-not ($x -is [string] -and $x -ceq $dir)) { $ord.Add($x) } } }
+    $at = -1; try { $at = [int]$m['orderIndex'] } catch { }
+    if ($at -lt 0 -or $at -gt $ord.Count) { $at = $ord.Count }
+    $ord.Insert($at, $dir)
+    $prof['profiles_order'] = $ord.ToArray()
+    Write-LocalStateObj $ls.Path $ls.Obj
+  } catch {
+    Write-HubLog ("restore local state failed $key : " + $_.Exception.Message + ' → rollback')
+    if ($how -ne 'none') { try { [void](Move-DirSafe $pdir $src) } catch { Write-HubLog ('ROLLBACK FAILED: ' + $_.Exception.Message) } }
+    return (New-ErrResp 500 'แก้ Local State ไม่สำเร็จ — คืนค่าเดิมแล้ว')
+  }
+  $notes = $m['hubNotes']
+  if ($notes -is [Collections.IDictionary]) {
+    $data = Get-DataObj
+    if (-not $data['profiles'].ContainsKey($key)) {
+      $data['profiles'][$key] = $notes
+      Write-AtomicText ([IO.Path]::Combine($DataRoot, 'profiles.json')) (ConvertTo-HubJson $data) $true
+    }
+  }
+  try { [IO.Directory]::Delete($tm.Path, $true) } catch { Write-HubLog ('trash item delete failed: ' + $_.Exception.Message) }
+  Write-HubLog ("restore-profile $key ($how)")
+  return (New-JsonObjResp 200 ([ordered]@{ ok = $true; key = $key; dir = $dir }))
+}
+
+# GET /api/trash → { items: [ { trashId, browser, dir, key, name, deletedAt, expiresAt } ] } ใหม่สุดก่อน
+function Get-TrashJson {
+  $items = [System.Collections.Generic.List[object]]::new()
+  if ([IO.Directory]::Exists($script:TrashDir)) {
+    foreach ($d in [IO.Directory]::GetDirectories($script:TrashDir)) {
+      $tm = Read-TrashMeta ([IO.Path]::GetFileName($d))
+      if ($null -eq $tm) { continue }
+      $m = $tm.M; $da = [long]0; try { $da = [long]$m['deletedAt'] } catch { }
+      $items.Add([ordered]@{ trashId = [IO.Path]::GetFileName($d); browser = [string]$m['browser']; dir = [string]$m['dir']; key = [string]$m['key']; name = [string]$m['name']; deletedAt = $da; expiresAt = [long]($da + [long]$script:TrashDays * 86400000) })
+    }
+  }
+  $items.Sort([Comparison[object]] { param($x, $y) ([long]$y['deletedAt']).CompareTo([long]$x['deletedAt']) })
+  return (ConvertTo-HubJson ([ordered]@{ items = $items.ToArray() }))
+}
+
+# ล้างถังขยะเก่ากว่า 30 วัน — เรียกครั้งเดียวตอน server ว่าง (ไม่อยู่ในเส้นทางเปิดโปรแกรม)
+$script:TrashSweepDone = $false
+function Clear-OldTrash {
+  $script:TrashSweepDone = $true
+  if (-not [IO.Directory]::Exists($script:TrashDir)) { return }
+  $cut = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$script:TrashDays * 86400000
+  foreach ($d in [IO.Directory]::GetDirectories($script:TrashDir)) {
+    $tid = [IO.Path]::GetFileName($d)
+    if (-not [regex]::IsMatch($tid, $script:TrashIdRx)) { continue }   # ไม่ใช่ของ hub → ไม่แตะ
+    $da = $null
+    $tm = Read-TrashMeta $tid
+    if ($null -ne $tm) { try { $da = [long]$tm.M['deletedAt'] } catch { } }
+    if ($null -eq $da) { $da = ([DateTimeOffset]([IO.Directory]::GetCreationTimeUtc($d))).ToUnixTimeMilliseconds() }
+    if ($da -ge $cut) { continue }
+    if ($DryRun) { Write-HubLog "DRYRUN trash expire $tid"; continue }
+    try { [IO.Directory]::Delete($d, $true); Write-HubLog "trash expired → deleted $tid" } catch { Write-HubLog ("trash expire failed $tid : " + $_.Exception.Message) }
+  }
 }
 
 # =====================================================================
@@ -717,6 +1133,25 @@ function Invoke-Api($req, [string]$path) {
     '/api/open-settings' {
       if ($m -ne 'POST') { return (New-ErrResp 405 'method ไม่รองรับ') }
       return (Invoke-OpenSettings $req)
+    }
+    '/api/browser-running' {
+      if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      $qm = [regex]::Match([string]$req.Raw, '[?&]browser=(chrome|edge)(?:&|#|\z)')
+      if (-not $qm.Success) { return (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') }
+      $bq = $qm.Groups[1].Value
+      return (New-JsonObjResp 200 ([ordered]@{ browser = $bq; running = [bool](Test-BrowserRunning $bq) }))
+    }
+    '/api/delete-profile' {
+      if ($m -ne 'POST') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      return (Invoke-DeleteProfile $req)
+    }
+    '/api/restore-profile' {
+      if ($m -ne 'POST') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      return (Invoke-RestoreProfile $req)
+    }
+    '/api/trash' {
+      if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      return (New-JsonResp 200 (Get-TrashJson))
     }
     '/api/data' {
       if ($m -ne 'PUT') { return (New-ErrResp 405 'method ไม่รองรับ') }
@@ -927,7 +1362,7 @@ function Invoke-HlContext($ctx) {
 }
 
 # ---------- TcpListener fallback (HTTP/1.1 ขั้นต่ำ · Connection: close · Socket.Select ไม่กิน CPU) ----------
-$script:Reason = @{ 200 = 'OK'; 204 = 'No Content'; 400 = 'Bad Request'; 403 = 'Forbidden'; 404 = 'Not Found'; 405 = 'Method Not Allowed'; 413 = 'Payload Too Large'; 500 = 'Internal Server Error' }
+$script:Reason = @{ 200 = 'OK'; 204 = 'No Content'; 400 = 'Bad Request'; 403 = 'Forbidden'; 404 = 'Not Found'; 405 = 'Method Not Allowed'; 409 = 'Conflict'; 413 = 'Payload Too Large'; 500 = 'Internal Server Error' }
 $script:Latin1 = [Text.Encoding]::GetEncoding(28591)
 
 function Send-TcpResp($sock, $resp, [bool]$head) {
@@ -991,6 +1426,10 @@ function Test-TcpRequest($c) {
 # =====================================================================
 function Test-ShouldQuit {
   # ว่างเกิน 3 วิหลัง request ล่าสุด → เก็บขยะครั้งเดียว (คืน RAM จากการ parse JSON) · ไม่ทำซ้ำจนกว่าจะมี request ใหม่
+  # ล้างถังขยะโปรไฟล์ที่เกิน 30 วัน: ครั้งเดียว หลังเปิดมาแล้ว ≥5 วิ และว่างอยู่ ≥2 วิ (ไม่อยู่ในเส้นทางเปิดโปรแกรม)
+  if (-not $script:TrashSweepDone -and $script:T0.ElapsedMilliseconds -ge 5000 -and $script:LastReqSw.ElapsedMilliseconds -ge 2000) {
+    try { Clear-OldTrash } catch { Write-HubLog ('trash sweep failed: ' + $_.Exception.Message) }
+  }
   if ($script:GcPending -and $script:LastReqSw.ElapsedMilliseconds -ge 3000) { $script:GcPending = $false; [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect() }
   if ($null -ne $script:ByeSw -and $script:ByeSw.ElapsedMilliseconds -ge $script:ByeGraceMs) { $script:Quit = $true; $script:QuitReason = 'bye'; return }
   if ($script:HostMode) {
