@@ -1,0 +1,19 @@
+{
+  "id": "light", "name": "สว่าง · ฟ้า", "radius": 10, "tagStrength": 100, "decoration": null,
+  "colors": {
+    "win": "#ffffff",
+    "surface": "#fafbfc",
+    "sunken": "#f1f3f7",
+    "input": "#fbfcfe",
+    "ink": "#1f2937",
+    "ink2": "#6b7280",
+    "ink3": "#9ca3af",
+    "line": "#e5e7eb",
+    "line2": "#d1d5db",
+    "accent": "#2563eb",
+    "accent-ink": "#ffffff",
+    "hover": "#f5f8ff",
+    "sel": "#dbe8fe",
+    "star": "#f59e0b"
+  }
+}

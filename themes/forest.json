@@ -1,0 +1,19 @@
+{
+  "id": "forest", "name": "ต้นไม้ · ป่า", "radius": 14, "tagStrength": 90, "decoration": "leaf",
+  "colors": {
+    "win": "#f6faf4",
+    "surface": "#eef5ea",
+    "sunken": "#e2eddb",
+    "input": "#fbfdf9",
+    "ink": "#1f3326",
+    "ink2": "#5b7563",
+    "ink3": "#93a898",
+    "line": "#dce8d5",
+    "line2": "#c3d6ba",
+    "accent": "#2f7d4f",
+    "accent-ink": "#ffffff",
+    "hover": "#edf6e8",
+    "sel": "#d4ead0",
+    "star": "#d9a520"
+  }
+}

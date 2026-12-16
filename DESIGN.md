@@ -1,0 +1,220 @@
+# WCR Hub — DESIGN (สเปกกลาง · ทุก agent ต้องยึดไฟล์นี้)
+
+> หน้าตาอ้างอิง: `web/index.html?mock=1` (ม็อคอัพ v3 ต้นฉบับอยู่นอก repo · ใช้หน้า mock แทน — ทุกฟีเจอร์/สี/ธีม/ข้อความ UI ให้ยึดตามนี้)
+> แผน+คำตัดสิน: `PLAN.md` · ภาษาใน UI = ไทย · UI ต้อง **คลีน ไม่รก** (ไอคอน+tooltip, ตัวหนังสือน้อย)
+> **ความเร็ว/ความเบาสำคัญที่สุด** — กระตุกนิดเดียวทีมเลิกใช้
+
+## 1. ภาพรวม
+- ชื่อโปรแกรม **WCR Hub** (`<title>WCR Hub</title>`) · สกิลสำหรับต่อยอด: `/wcr-hub`
+- กดช็อตคัท → `server/hub.ps1` (PowerShell 5.1) เปิด HTTP server เล็กบน `127.0.0.1:<พอร์ตสุ่ม>` → สั่ง **Edge `--app=`** เปิดหน้าต่างแอป → หน้าเว็บคุยกับ server ผ่าน `/api/*`
+- ปิดหน้าต่าง → server ดับเอง (ไม่ค้างเบื้องหลัง · ไม่ autostart)
+
+## 2. โครงไฟล์
+ต้นฉบับ (`pc-tuning/chrome-hub/`) = โครงเดียวกับโฟลเดอร์ `app\` ตอนติดตั้ง
+```
+server/hub.ps1            ← 2a  launcher + HTTP server (ไฟล์เดียว)
+web/index.html            ← 2b  หน้าหลัก
+web/app.css  web/app.js   ← 2b
+web/hub.js                ← 2b  API client (window.hub) — หน้าหลักใช้
+web/hub-bridge.js         ← 2b  ให้แอปใน iframe ใช้ (window.hub = parent.hub + ซิงก์ธีม)
+web/mock-api.js           ← 2b  API ปลอม (เปิดด้วย ?mock=1) ไว้เทส UI โดยไม่มี server
+themes/<id>.json          ← 2c  ธีมติดเครื่อง 6 ไฟล์
+themes/deco/<name>.svg    ← 2c  ลายตกแต่ง leaf / paw / shuriken
+apps/kanban/app.json      ← 2c
+apps/kanban/index.html    ← 2c  (+ .js/.css ในโฟลเดอร์เดียวกันได้)
+install/install.ps1       ← 2d
+brand/logo.svg  brand/wcr-hub.ico  brand/options/*   ← 2e
+```
+ตอนติดตั้ง:
+```
+%LOCALAPPDATA%\WCR-Hub\app\    ← แทนที่ทั้งหมดทุกครั้งที่อัปเดต (server web themes apps brand)
+%LOCALAPPDATA%\WCR-Hub\data\   ← ข้อมูลผู้ใช้ ห้ามทับ/ห้ามลบตอนอัปเดต
+    profiles.json   settings.json   cache.json   run.json
+    themes\<id>.json   themes\deco\*.svg      ← ธีมที่ผู้ใช้สร้าง
+    apps\<id>\...                             ← แอปที่ผู้ใช้/ทีมทำเอง
+    store\<appId>.json                        ← ข้อมูลของแต่ละแอป (เช่น kanban)
+    edge\                                      ← user-data-dir ของหน้าต่าง Edge (แยกจาก Edge จริงของผู้ใช้)
+```
+ไฟล์ .ps1 ทุกไฟล์ที่มีภาษาไทย → **UTF-8 with BOM** · ไฟล์ web/json → UTF-8 ไม่มี BOM
+
+## 3. hub.ps1 — พารามิเตอร์ + วงจรชีวิต
+```
+hub.ps1 [-AppRoot <dir>] [-DataRoot <dir>] [-NoBrowser] [-Port <n>]
+  AppRoot  ค่าเริ่ม = โฟลเดอร์แม่ของ server\ (ใช้ได้ทั้งในต้นฉบับและตอนติดตั้ง)
+  DataRoot ค่าเริ่ม = %LOCALAPPDATA%\WCR-Hub\data (สร้างถ้าไม่มี)
+  NoBrowser = ไม่เปิด Edge · พิมพ์ `URL=http://127.0.0.1:<port>/?t=<token>` บรรทัดเดียวลง stdout แล้วรันค้าง (ไว้เทส)
+```
+1. **single instance:** อ่าน `data\run.json` {pid,port,token} → ถ้า pid ยังอยู่และเป็น powershell → `(New-Object -ComObject WScript.Shell).AppActivate('WCR Hub')` แล้วจบทันที
+2. หาพอร์ตว่าง (TcpListener 127.0.0.1:0 → อ่านพอร์ต → ปิด) · token = 32 ไบต์สุ่ม (RNGCryptoServiceProvider) เป็น hex
+3. เปิด `System.Net.HttpListener` prefix `http://127.0.0.1:<port>/` — **ถ้า non-admin โดน Access denied** ให้ลอง `http://localhost:<port>/` · ยังไม่ได้ → เปลี่ยนเป็น TcpListener + HTTP/1.1 ขั้นต่ำเอง (รายงานว่าใช้ทางไหน)
+4. เขียน `run.json` แล้วเปิด Edge:
+   `msedge.exe --app="http://127.0.0.1:<port>/?t=<token>" --user-data-dir="<DataRoot>\edge" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --window-size=1120,760`
+   (หา msedge.exe: `${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe` แล้ว `$env:ProgramFiles\...`)
+5. วนรับ request แบบ **ไม่กิน CPU ตอนว่าง**: `BeginGetContext` + `AsyncWaitHandle.WaitOne(1000)` · ระหว่างรอทุก ~1 วิ เช็คเงื่อนไขปิด
+6. **เงื่อนไขปิด** (อันไหนเกิดก่อน): ได้ `POST /api/bye` (sendBeacon ตอนปิดหน้าต่าง) · process เบราว์เซอร์หลักของ user-data-dir นั้นจบ (หา pid ครั้งเดียวหลังเปิด ~2 วิ ด้วย CIM: msedge.exe ที่ CommandLine มี `--user-data-dir="<DataRoot>\edge"` และ **ไม่มี** `--type=`) · ไม่มี `/api/ping` นานเกิน 3 นาที
+7. ปิด: หยุด listener · ลบ run.json · exit
+- ห้าม `Add-Type` คอมไพล์ C# (ช้า 0.5–1 วิตอนเปิด) ยกเว้นจำเป็นจริง · ใช้ .NET ที่มีอยู่แล้ว
+- log สั้นๆ ลง `data\hub.log` (ทับทุกครั้งที่เปิด · ไม่เกิน ~200 บรรทัด)
+
+## 4. ความปลอดภัย (ห้ามหย่อน)
+- ฟังเฉพาะ 127.0.0.1 · ทุก `/api/*` ต้องมี header `X-Hub-Token: <token>` ตรงเป๊ะ (เทียบแบบ constant-time) ไม่งั้น 403
+- เช็ค `Host` header = `127.0.0.1:<port>` หรือ `localhost:<port>` เท่านั้น (กัน DNS rebinding) ไม่งั้น 403
+- ถ้ามี `Origin` header ต้องเท่ากับ `http://127.0.0.1:<port>` หรือ `http://localhost:<port>` · **ไม่ตอบ CORS / ไม่รับ OPTIONS** (405)
+- `POST /api/open`: `browser` ∈ {chrome, edge} · `dir` ต้องตรงกับ key ใน `profile.info_cache` ของ Local State ของ browser นั้น **ตอนนั้น** (match เป๊ะ) · `urls` สูงสุด 10 ตัว แต่ละตัวต้อง match `^https?://[^\s"]+$` · ไม่ผ่าน = 400 · สร้าง argument เป็น array: `--profile-directory="<dir>"` + `"<url>"` ทีละตัว → `Start-Process -FilePath <exe> -ArgumentList $arr`
+- ไฟล์ static: แปลง path → ต้องอยู่ใต้ root ที่อนุญาตหลัง `GetFullPath` (กัน `..`) · ไม่ list directory
+- id ของธีม/แอป/store: `^[a-z0-9-]{1,40}$` · body สูงสุด 2 MB · เขียนไฟล์แบบ atomic (เขียน `.tmp` แล้ว `Move-Item -Force` / `[IO.File]::Replace`) + เก็บ `.bak` 1 ชุดสำหรับ profiles.json
+- static ไม่ต้องใช้ token (หน้าเว็บ/แอป/ธีมไม่ใช่ความลับ) · token อยู่ใน URL ครั้งแรก → หน้าเว็บเก็บในหน่วยความจำแล้ว `history.replaceState` ลบออกจาก URL
+
+## 5. เส้นทาง static
+| URL | ไฟล์ |
+|---|---|
+| `/` | `app\web\index.html` |
+| `/web/*` | `app\web\*` |
+| `/brand/*` | `app\brand\*` |
+| `/themes/deco/<n>.svg` | `data\themes\deco\` ก่อน แล้ว `app\themes\deco\` |
+| `/apps/<id>/*` | `app\apps\<id>\` ก่อน ไม่มีค่อย `data\apps\<id>\` |
+Content-Type: html css js json svg png ico woff2 · `Cache-Control: no-cache` · ส่ง gzip ไม่ต้อง (localhost)
+
+## 6. API (JSON UTF-8 ทั้งหมด · error = `{ "error": "ข้อความ" }`)
+| Method | Path | ทำอะไร |
+|---|---|---|
+| GET | `/api/boot` | **ครั้งเดียวตอนเปิด** คืนทุกอย่าง: `{ version, profiles, data, settings, themes, apps }` |
+| GET | `/api/profiles` | สแกนโปรไฟล์ใหม่ (ปุ่มรีโหลด) → `{ profiles }` |
+| POST | `/api/open` | `{ browser, dir, urls: [] }` → `{ ok: true }` |
+| POST | `/api/new-profile` | `{ browser }` → `{ ok, key, dir }` (ดูข้อ 13) |
+| PUT | `/api/data` | บันทึก profiles.json ทั้งก้อน (schema ข้อ 7) → `{ ok }` |
+| PUT | `/api/settings` | บันทึก settings.json → `{ ok }` |
+| PUT | `/api/themes/<id>` | บันทึกธีมผู้ใช้ลง `data\themes\<id>.json` (id ห้ามชนธีมติดเครื่อง) |
+| DELETE | `/api/themes/<id>` | ลบธีมผู้ใช้ (ธีมติดเครื่องลบไม่ได้ → 400) |
+| GET/PUT | `/api/store/<appId>` | ข้อมูลของแอป (ไม่มีไฟล์ → `null`) |
+| GET | `/api/ping` | `{ ok }` (หน้าเว็บเรียกทุก 30 วิ) |
+| POST | `/api/bye` | ปิด server (รับจาก sendBeacon — **sendBeacon ใส่ header ไม่ได้** → ให้ส่ง token ใน body `t=<token>` แบบ text/plain แทน และ server รับเฉพาะ path นี้แบบนี้) |
+
+**Profile object** (จาก /api/boot, /api/profiles):
+```json
+{ "key": "chrome|Profile 4", "browser": "chrome", "dir": "Profile 4",
+  "name": "Claude 01", "color": "#b45309",
+  "lastUsed": 1797315436280, "autoEmails": ["ai.team01@example.com","marketing@example.com"],
+  "gaiaName": "Media Team" }
+```
+- อ่านจาก `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` และ `%LOCALAPPDATA%\Microsoft\Edge\User Data\Local State` → `profile.info_cache`
+- `lastUsed` = `active_time` (วินาที float) × 1000 · ไม่มี = 0
+- `color` = `profile_highlight_color` (int ARGB มีเครื่องหมาย → เอา RGB) ถ้าไม่มีใช้ `default_avatar_fill_color` ถ้าไม่มีอีก = สีจาก hash ชื่อ (ชุดสีสวยๆ ~12 สี)
+- `autoEmails` = `user_name` (ถ้ามี) + อีเมลใน `account_info[].email` ของไฟล์ `<User Data>\<dir>\Preferences` — **ห้าม ConvertFrom-Json ไฟล์ Preferences ทั้งก้อน (ใหญ่ ช้า)** · ให้หา `"account_info":[` แล้วตัดถึง `]` ที่ปิดคู่ แล้ว regex `"email":"([^"]+)"` · แคชผลใน `data\cache.json` คีย์ด้วย path+LastWriteTimeUtc → เปิดครั้งถัดไปไม่ต้องอ่านซ้ำถ้าไฟล์ไม่เปลี่ยน
+- browser ไหนไม่ได้ติดตั้ง/ไม่มี Local State → ข้ามเงียบๆ
+
+**themes** (ใน boot) = array ของธีมติดเครื่อง (`app\themes\*.json`, `builtin:true`) + ธีมผู้ใช้ (`data\themes\*.json`, `builtin:false`)
+**apps** (ใน boot) = array `{ id, name, icon, order, builtin }` จาก `app\apps\*\app.json` + `data\apps\*\app.json` เรียงตาม order
+
+## 7. ไฟล์ข้อมูล
+`data\profiles.json`
+```json
+{ "version": 2,
+  "profiles": { "chrome|Profile 4": { "emails": null, "tags": ["Claude"], "urls": ["https://claude.ai"], "star": true } },
+  "tags": { "Claude": { "color": "#c2410c" }, "TikTok": { "color": "#db2777" } } }
+```
+- `emails: null` = ใช้ autoEmails · array (แม้ว่าง) = ผู้ใช้ตั้งเอง
+- `tags` = ทะเบียนแท็ก (มีแท็กที่ยังไม่มีโปรไฟล์ใช้ได้) · แท็กใน profile ที่ไม่อยู่ในทะเบียน → UI เติมสีจาก hash
+`data\settings.json` = `{ "theme": "light", "sort": "last", "sortDir": -1, "starsFirst": true, "browser": "all", "view": "list" }`
+`profiles.json` ยังมี `"groups": [...]` และโปรไฟล์มี `"group"` — ดูข้อ 12
+ไฟล์ไม่มี/พัง → ใช้ค่าเริ่มต้น (profiles.json พัง → ลองอ่าน `.bak`)
+
+## 8. ธีม (`themes/<id>.json`)
+```json
+{ "id": "forest", "name": "ต้นไม้ · ป่า", "radius": 14, "tagStrength": 90, "decoration": "leaf",
+  "colors": { "win":"", "surface":"", "sunken":"", "input":"", "ink":"", "ink2":"", "ink3":"",
+              "line":"", "line2":"", "accent":"", "accent-ink":"", "hover":"", "sel":"", "star":"" } }
+```
+- ค่าสีทั้ง 6 ธีม เอาจาก `THEMES` ในม็อคอัพตรงๆ · `decoration` = ชื่อไฟล์ใน `themes/deco/` (ไม่มี = null)
+- UI ใส่ลาย deco ด้วย `<img src="/themes/deco/<n>.svg">` เท่านั้น (ห้าม innerHTML ของ SVG จากไฟล์ — กันสคริปต์ในไฟล์ธีม)
+- ธีมเริ่มต้น = `light`
+
+## 9. แอป (แท็บ)
+- `apps/<id>/app.json` = `{ "id": "kanban", "name": "To-do", "icon": "✅", "order": 10 }`
+- แท็บแรกเสมอ = "สารบัญ" (ในตัว) · แท็บแอปเรียงตาม order · ปุ่ม `＋` = หน้าแนะนำวิธีเพิ่มแอป (ตามม็อคอัพ แต่ชื่อคำสั่งเป็น `/wcr-hub`)
+- แอปโหลดใน `<iframe src="/apps/<id>/index.html">` **ตอนกดแท็บครั้งแรกเท่านั้น** (lazy) แล้วเก็บไว้ไม่โหลดซ้ำ
+- แอปใส่ `<script src="/web/hub-bridge.js"></script>` แล้วได้:
+  - `hub.profiles()` → Promise<array ของ profile ที่รวมข้อมูลผู้ใช้แล้ว `{key,browser,dir,name,color,emails,tags,urls,star,lastUsed}`>
+  - `hub.open(key, withUrls = true)` → เปิดโปรไฟล์ (+ลิงก์ประจำ)
+  - `hub.store.get(appId)` / `hub.store.set(appId, data)` → Promise
+  - ตัวแปรธีม CSS (`--win --ink --accent ...` ทั้งชุด + `--radius`) ถูกตั้งบน `:root` ของ iframe อัตโนมัติ และเปลี่ยนตามเมื่อสลับธีม
+  - `hub.on('theme', fn)`
+- แอปห้ามดึงเน็ตวนตลอดเวลา / ห้าม setInterval ถี่กว่า 30 วิ
+
+## 10. หน้าบ้าน — กติกาความเร็ว (บังคับ)
+- ไม่มี library ภายนอก · ไม่มีฟอนต์จากเน็ต (ใช้ Segoe UI Variable / Leelawadee UI) · ไม่มี build step
+- เปิดหน้า: เรียก `/api/boot` ครั้งเดียว → render ทันที · เป้า: หน้าโผล่ครบ < 150 ms หลัง HTML โหลด
+- พิมพ์ค้นหา: render เฉพาะ `<tbody>` (ห้าม rebuild combo/ส่วนอื่นทุก keystroke) · ใช้ `requestAnimationFrame` รวมการ render · เป้า < 16 ms ที่ 200 โปรไฟล์
+- combo box สร้างเนื้อหาตอน**เปิด**เท่านั้น
+- **ห้าม** `backdrop-filter` · ห้าม `transition` บน `*` ทั้งหน้า (ใส่เฉพาะ element ที่ต้องการ) · animation สั้น (≤150 ms) ใช้ transform/opacity เท่านั้น
+- บันทึกข้อมูล: debounce 400 ms แล้ว `PUT /api/data` ทั้งก้อน (ไฟล์เล็ก)
+- ping ทุก 30 วิ · `pagehide` → `navigator.sendBeacon('/api/bye', 't='+token)`
+- คีย์ลัดตามม็อคอัพ: ↑↓ · Enter · Shift+Enter · F2 · Ctrl+D · F5 · Ctrl+K · Esc
+- ทุกฟีเจอร์ในม็อคอัพ v3 + จัดการแท็ก + มุม ✳ Claude (คำสั่ง `/wcr-hub`) ต้องอยู่ครบ
+
+## 11. ตัวติดตั้ง `install/install.ps1`
+```
+install.ps1 [-Source <โฟลเดอร์ต้นฉบับ>] [-Uninstall] [-RemoveData] [-NoShortcut]
+```
+- Source ค่าเริ่ม = โฟลเดอร์แม่ของ `install\` · ไม่ต้องใช้ Admin
+- ติดตั้ง/อัปเดต: ถ้า hub กำลังรันอยู่ (run.json + pid) → ปิดก่อน (`/api/bye` หรือ Stop-Process เฉพาะ pid นั้น) · คัดลอก `server web themes apps brand` ไป `app\` (ลบ `app\` เดิมทิ้งก่อน — **เฉพาะ app\ เท่านั้น**) · สร้าง `data\` ถ้ายังไม่มี · **ห้ามแตะไฟล์ใน data\ ที่มีอยู่แล้ว**
+- ย้ายข้อมูลจากสารบัญตัวเก่า: ถ้า `data\profiles.json` ยังไม่มี และมี `%LOCALAPPDATA%\chrome-hub\profiles.json` (รูปแบบเก่า: `{ "Profile 1": { "email": "a, b", "tags": "Claude", "url": "https://x https://y" } }`) → แปลงเป็น v2: key `chrome|<dir>` · emails แยกด้วย `,` (ว่าง = null) · tags แยกด้วย `,` (แท็กมีเว้นวรรคได้ เช่น "Shopee Affiliate") · urls แยกด้วยช่องว่าง · **ไม่แก้/ไม่ลบไฟล์เก่า**
+- ช็อตคัท `WCR Hub.lnk` ที่ Start Menu (`[Environment]::GetFolderPath('Programs')`) + Desktop (`GetFolderPath('Desktop')` — บางเครื่อง Desktop อยู่ใน path ภาษาไทย เช่น `...\OneDrive\เดสก์ท็อป` → WScript.Shell เซฟตรงไม่ได้ ต้องเซฟที่ temp ชื่ออังกฤษแล้ว `Copy-Item -LiteralPath` ไป)
+  - Target `%WINDIR%\System32\conhost.exe` · Args `--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<app>\server\hub.ps1"` · Icon `<app>\brand\wcr-hub.ico`
+- ถอน: ลบช็อตคัท 2 อัน + `app\` · เก็บ `data\` ไว้ เว้นแต่ `-RemoveData`
+- จบแล้วพิมพ์สรุปสั้น (ติดตั้งที่ไหน · ย้ายข้อมูลเก่ากี่โปรไฟล์ · ช็อตคัทอยู่ไหน)
+- **ไม่แตะ** ของสารบัญตัวเก่า (`%LOCALAPPDATA%\chrome-hub\`, ช็อตคัท "Chrome สารบัญ") — ตัวหลักจะจัดการเองหลังฟิวส์ตกลง
+
+## 12. กลุ่ม (Tree view) — ฟีเจอร์เพิ่ม (ไม่มีในม็อคอัพ ออกแบบให้เข้าสไตล์ม็อคอัพ)
+- ข้อมูลใน `profiles.json`: `"groups": [ { "id": "g-ab12", "name": "ร้านค้า", "parent": null, "collapsed": false, "color": "#2563eb" } ]` · ในโปรไฟล์: `"group": "g-ab12"` (null = ไม่มีกลุ่ม) · id = `g-` + สุ่ม 6 ตัว · ซ้อนกลุ่มได้ (parent) **ห้ามวนลูป**
+- ปุ่มสลับมุมมอง (ไอคอน ☰ รายการ / 🌳 ต้นไม้ · tooltip) ข้าง combo เรียง · จำค่าใน settings `"view": "list" | "tree"`
+- มุมมองต้นไม้: แถวกลุ่ม = ▸/▾ + ไอคอนโฟลเดอร์สีกลุ่ม + ชื่อ + จำนวน · โปรไฟล์ย่อหน้าตามความลึก (16 px/ชั้น) · คอลัมน์อื่นเหมือนเดิม · ท้ายสุดมีกลุ่มเทียม "ไม่มีกลุ่ม" (ลากออกไปวางได้ · ลบ/เปลี่ยนชื่อไม่ได้)
+- ชี้เมาส์แถวกลุ่ม → ไอคอน ✎ เปลี่ยนชื่อ (แก้ในแถว) · ＋ กลุ่มย่อย · 🗑 ลบ (ถามยืนยันในแถว · โปรไฟล์ในกลุ่มย้ายไป "ไม่มีกลุ่ม" · กลุ่มย่อยขึ้นไปอยู่ชั้นแม่) · ปุ่ม 📁＋ "กลุ่มใหม่" โผล่ในแถวตัวกรองเฉพาะตอนมุมมองต้นไม้
+- **ลากวาง** (HTML5 drag & drop): ลากแถวโปรไฟล์ไปวางบนแถวกลุ่ม = ย้ายเข้ากลุ่ม · วางบน "ไม่มีกลุ่ม" = เอาออก · ลากกลุ่มไปวางบนกลุ่ม = ซ้อน (ห้ามวางกลุ่มลงบนกลุ่มลูกหลานของตัวเอง) · ขณะลากแถวปลายทางไฮไลต์ด้วยสี accent · กลุ่มที่ปิดอยู่ ลากค้างทับ 600 ms → กางออก
+- ทางเลือกไม่ต้องลาก: modal ✏️ มีช่อง "กลุ่ม" (combo)
+- ค้นหา/กรองในมุมมองต้นไม้: แสดงเฉพาะกลุ่มที่มีผลลัพธ์ (รวมกลุ่มแม่) และกางให้อัตโนมัติระหว่างค้น (ไม่เขียนทับค่า collapsed ที่บันทึก) · การเรียงใช้ภายในแต่ละกลุ่ม · ติดดาวขึ้นบนในแต่ละกลุ่ม
+- ↑↓ เดินเฉพาะแถวโปรไฟล์ที่มองเห็น · ← พับกลุ่มของแถวปัจจุบัน · → กาง
+
+## 13. สร้างโปรไฟล์ใหม่ — ฟีเจอร์เพิ่ม
+- ปุ่มไอคอน 👤＋ (tooltip "สร้างโปรไฟล์ใหม่") ในแถวแท็บ ข้างปุ่มรีโหลด → popover เล็ก: ปุ่มใหญ่ 2 ปุ่ม **Chrome** / **Edge** (โลโก้ + ชื่อ · ปุ่มของ browser ที่ไม่ได้ติดตั้งให้ disabled) + combo "ใส่กลุ่ม" (ไม่บังคับ)
+- `POST /api/new-profile` `{ "browser": "chrome" }` → server หาชื่อโฟลเดอร์ว่าง `Profile N` (N = เลขมากสุดจากทั้ง key ใน info_cache และโฟลเดอร์ `Profile *` บนดิสก์ + 1) → `Start-Process <exe> --profile-directory="Profile N"` (Chrome/Edge สร้างโปรไฟล์ใหม่เองเมื่อโฟลเดอร์ยังไม่มี แล้วเปิดหน้าต่างของโปรไฟล์นั้น) → `{ ok, key, dir }`
+- UI: บันทึก group ที่เลือกไว้ให้ key นั้นทันที · toast "เปิดหน้าสร้างโปรไฟล์แล้ว · ตั้งชื่อเสร็จกลับมาที่นี่ได้เลย" · พอหน้าต่าง WCR Hub กลับมา focus → รีโหลดรายชื่อเอง แล้วแถวใหม่กะพริบเขียว
+- **รีโหลดอัตโนมัติตอนหน้าต่างได้ focus** (ทุกกรณี ไม่ใช่แค่หลังสร้าง) · ห่างกันอย่างน้อย 5 วิ · server ต้องแคชผลอ่าน Local State ตาม LastWriteTime (ไม่เปลี่ยน = ตอบจากแคชทันที)
+- 2a ต้องทดลองพฤติกรรมจริงด้วย `--user-data-dir` ชั่วคราวใน scratchpad (ห้ามสร้างโปรไฟล์จริงใน Chrome/Edge ของฟิวส์) แล้วรายงานว่าเปิดแล้วเจอหน้าอะไร
+
+## 14. โหมดทดสอบของ server
+- `hub.ps1 -DryRun` → `/api/open` และ `/api/new-profile` ไม่เปิดอะไรจริง แค่คืน `{ ok, dryRun: true, exe, args }` และเขียน log (ไว้ให้ agent/ตัวตรวจเทสโดยไม่เปิดโปรไฟล์จริงของฟิวส์)
+
+## 16. โหมดหน้าต่างลอย (Host .exe) — **ทางหลัก** (ฟิวส์เคาะ 2026-12-16 แทนการเปิด Edge --app)
+เหตุผล: วัดแล้ว Edge --app แยกตัว = เปิด ~1.5 วิ + RAM ~400 MB ทุกครั้ง · ฟิวส์อยากได้ "โปรแกรมเล็กลอยกลางจอ" · ยอม RAM ค้างราว 150–250 MB แลกกับเด้งทันที
+- `host/WcrHub.cs` → ตัวติดตั้งคอมไพล์บนเครื่องผู้ใช้ด้วย `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` (มีในทุก Windows) → `app\host\WcrHub.exe` (ไม่มี Mark-of-the-Web → ไม่ขึ้น SmartScreen) · ไอคอน exe = `brand\wcr-hub.ico` (`/win32icon`)
+- ใช้ WebView2 (WinForms) — DLL จาก NuGet `Microsoft.Web.WebView2` เก็บใน `host/lib/`: `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll` (net462) + `WebView2Loader.dll` (win-x64) · WebView2 Runtime มีในทุก Win11 อยู่แล้ว
+- หน้าต่าง: ไม่มีกรอบ · มุมโค้ง Win11 (DWMWA_WINDOW_CORNER_PREFERENCE) · เงา · ขนาดเริ่ม 980×640 กลางจอที่เมาส์อยู่ · TopMost ระหว่างแสดง · ไม่โชว์ใน taskbar (ShowInTaskbar=false) · user data ของ WebView2 = `data\webview2\`
+- **ถาด (NotifyIcon มุมขวาล่าง)** ไอคอนโลโก้ · tooltip "WCR Hub" · คลิกซ้าย = แสดง/ซ่อน · คลิกขวา = เมนู: เปิด WCR Hub · รีโหลดรายชื่อ · ✓ เปิดพร้อม Windows · ออก
+- **คีย์ลัดทั้งเครื่อง** `Ctrl+Alt+Space` (RegisterHotKey) แสดง/ซ่อน · ถ้าจองไม่ได้ (ชนโปรแกรมอื่น) → แจ้งบอลลูนครั้งเดียว ใช้ถาดแทน · ตั้งค่าคีย์ใน settings.json `"hotkey"`
+- **เปิดพร้อม Windows**: ค่า `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` ชื่อ `WCR Hub` = `"<exe>" --background` · ตัวติดตั้งเปิดให้เป็นค่าเริ่มต้น · สลับได้จากเมนูถาด · `--background` = เริ่มแบบซ่อน โหลดหน้าไว้รอ
+- ซ่อนเมื่อ: Esc (ตอนช่องค้นว่างและไม่มี popup/modal) · คลิกนอกหน้าต่าง (Deactivate) เว้นแต่กำลังมี modal/ลาก/แท็บแอปเปิดอยู่ · หลังเปิดโปรไฟล์สำเร็จ
+- ตอนซ่อน: `CoreWebView2.MemoryUsageTargetLevel = Low` · ตอนแสดง: `Normal` (ลด RAM ตอนซ่อน)
+- single instance: named Mutex · เปิดซ้ำ (กดช็อตคัท) → ส่งสัญญาณให้ตัวแรกแสดงหน้าต่าง (named EventWaitHandle) แล้วจบ
+- **server**: host เริ่ม `powershell.exe -NoProfile -ExecutionPolicy Bypass -File app\server\hub.ps1 -NoBrowser -HostPid <pid ของ host>` แบบซ่อนหน้าต่าง · อ่านบรรทัด `URL=...` จาก stdout → `webView.Source = URL` · ออกจากโปรแกรม → ปิด server (ส่ง /api/bye หรือ kill pid ของมัน)
+- **hub.ps1 โหมด `-HostPid <n>`**: ไม่เปิด Edge · ไม่ปิดตัวเพราะ bye/ping (bye จาก sendBeacon ไม่มีในโหมดนี้) · ปิดตัวเมื่อ host pid หายไป (เช็คทุก ~2 วิ ใน loop เดิม) หรือได้ `/api/bye` ที่ส่งพร้อม token ใน header
+- **สื่อสาร หน้าเว็บ ↔ host** ผ่าน `window.chrome.webview`:
+  - หน้าเว็บ → host `postMessage({cmd})`: `hide` · `drag` (mousedown บนแถบแท็บ/พื้นที่ว่าง → host ทำ ReleaseCapture + WM_NCLBUTTONDOWN/HTCAPTION) · `size` `{w,h}` (แท็บแอปขอขยาย เช่น 1200×800 แล้วกลับ 980×640 ตอนกลับแท็บสารบัญ) · `quit` · `autostart` `{on}` · `pin` `{on}` (ไม่ซ่อนตอนคลิกนอก)
+  - host → หน้าเว็บ `PostWebMessageAsJson`: `{event:'shown'}` (โฟกัสช่องค้น + เลือกแถวแรก + รีโหลดรายชื่อถ้าเกิน 5 วิ) · `{event:'hidden'}` · `{event:'state', autostart, hotkey}`
+- หน้าเว็บตรวจโหมดด้วย `!!(window.chrome && window.chrome.webview)` · โหมด host: ไม่ส่ง sendBeacon bye · ไม่มีปุ่ม ─ ☐ ✕ ปลอม · มุมขวาบนมีปุ่ม 📌 ปักหมุด (ไม่ซ่อนเอง) และ ✕ (= ซ่อน ไม่ใช่ออก) · ยังเปิดในเบราว์เซอร์ธรรมดาได้เหมือนเดิม (ไว้เทส/สำรอง)
+- เป้าความเร็ว: กดคีย์ลัด → หน้าต่างพร้อมพิมพ์ < 100 ms · เปิดเครื่อง → โหลดเสร็จเบื้องหลังโดยไม่แย่ง focus
+
+## 16b. แก้ §16 — ตัวคุมหน้าต่างเป็น PowerShell แทน .exe (ฟิวส์เคาะ 2026-12-16)
+เหตุผล: เครื่องฟิวส์เปิด **Smart App Control** → บล็อก exe ที่ไม่มีลายเซ็น (WcrHub.exe โดนบล็อก) · ห้ามหาทางหลบระบบนี้ · `host/WcrHub.cs` เก็บไว้ใช้วันที่มีใบรับรองเซ็นโปรแกรม
+- ตัวคุม = `host/WcrHub.ps1` (UTF-8 BOM) รันด้วย `conhost.exe --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File <app>\host\WcrHub.ps1 [--background]` · พฤติกรรมเหมือน §16 ทุกข้อเท่าที่ทำได้ด้วย WinForms + WebView2 DLL ของ Microsoft (`Add-Type -Path` DLL ที่ Microsoft เซ็น)
+- **อนุญาต**: `Add-Type -MemberDefinition` ประกาศ Win32 P/Invoke สั้นๆ (แบบเดียวกับสารบัญตัวเก่า) · PowerShell class · **ห้าม**: โหลด WcrHub.exe หรือ assembly ที่เราคอมไพล์เองในรูปไบต์ · ห้ามเขียน logic ของโปรแกรมเป็น C# แล้ว Add-Type · ถ้าระบบสิทธิ์ปฏิเสธอะไร → หยุดแล้วรายงาน ห้ามหาทางอ้อม
+- server: ตัวคุมเรียก hub.ps1 ใน **runspace/process เดิม หรือ process ลูก** ก็ได้ — เลือกทางที่ RAM รวมต่ำกว่าและวัดให้ดู (ถ้ารวมใน process เดียวได้ = ประหยัด ~60 MB)
+- คีย์ลัด: ลอง RegisterHotKey (P/Invoke) + รับ WM_HOTKEY ผ่าน IMessageFilter (PowerShell class) · ถ้าไม่ได้ → ใช้คีย์ลัดของช็อตคัท (.lnk Hotkey) ที่เปิดตัวที่สอง → ส่งสัญญาณให้ตัวแรกแสดง
+- **เปิด/ปิด "เปิดพร้อม Windows" ต้องเห็นง่าย**: ปุ่ม ⚙ มุมขวาบน (แทน/รวมปุ่ม 🎨) → เมนูตั้งค่า: บนสุดเป็น **สวิตช์ เปิดพร้อม Windows** · ธีม ▸ · คีย์ลัด · ออกจาก WCR Hub — และเมนูคลิกขวาที่ถาดมีติ๊กเดียวกัน (สองที่ซิงก์กันผ่าน `{event:'state'}`)
+- ค่า Run: `HKCU\...\Run` ชื่อ `WCR Hub` = `"%WINDIR%\System32\conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "<app>\host\WcrHub.ps1" --background`
+
+## 15. ห้ามทำ (ทุก agent)
+- ห้ามสร้าง/แก้ไฟล์นอกโฟลเดอร์ของตัวเองใน `chrome-hub\` (ยกเว้นโฟลเดอร์ทดสอบใน scratchpad ที่ได้รับ)
+- ห้ามติดตั้งจริงลง `%LOCALAPPDATA%\WCR-Hub` · ห้ามแก้ Chrome/Edge profile จริง · ห้ามปิด process ที่ตัวเองไม่ได้เปิด
+- ห้ามสร้างไฟล์ที่ระดับ `E:\claude code\`
+- ทดสอบจบ → ปิดทุก process ที่ตัวเองเปิด (ด้วย pid ที่เก็บไว้)

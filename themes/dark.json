@@ -1,0 +1,19 @@
+{
+  "id": "dark", "name": "มืด · กลางคืน", "radius": 10, "tagStrength": 45, "decoration": null,
+  "colors": {
+    "win": "#1e2128",
+    "surface": "#24272f",
+    "sunken": "#2c3039",
+    "input": "#191c22",
+    "ink": "#e5e7eb",
+    "ink2": "#a1a7b3",
+    "ink3": "#6b7280",
+    "line": "#2f333c",
+    "line2": "#3d424d",
+    "accent": "#60a5fa",
+    "accent-ink": "#0b1220",
+    "hover": "#262b35",
+    "sel": "#1e3a5f",
+    "star": "#fbbf24"
+  }
+}

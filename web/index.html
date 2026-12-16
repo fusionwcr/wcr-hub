@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="th" translate="no">
+<head>
+<meta charset="UTF-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WCR Hub</title>
+<link rel="icon" href="/brand/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/web/app.css">
+<script src="/web/hub.js" defer></script>
+<script src="/web/app.js" defer></script>
+</head>
+<body class="notranslate">
+<!-- ไอคอนทั้งหมด (ใช้ <use href="#i-..">) -->
+<svg class="sprite" aria-hidden="true">
+  <defs>
+    <linearGradient id="eg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#35c1f1"/><stop offset=".6" stop-color="#1b74d1"/><stop offset="1" stop-color="#0c59a4"/></linearGradient>
+  </defs>
+  <symbol id="i-chrome" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#db4437"/><path d="M12 12 2.5 6.5A11 11 0 0 0 7.5 22z" fill="#0f9d58"/><path d="M12 12 7.5 22A11 11 0 0 0 23 12z" fill="#f4b400"/><path d="M12 1A11 11 0 0 0 2.5 6.5L12 12h11A11 11 0 0 0 12 1z" fill="#db4437"/><circle cx="12" cy="12" r="5" fill="#fff"/><circle cx="12" cy="12" r="3.8" fill="#4285f4"/></symbol>
+  <symbol id="i-edge" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="url(#eg)"/><path d="M6 13.5c0-3.5 2.8-6 6.3-6 3.2 0 5.7 2 5.7 4.6 0 1.6-1.4 2.6-3.2 2.6H9.5c.3 2.3 2.4 3.8 5 3.8 1.6 0 3-.4 4.2-1.2-1.3 2.4-4 3.9-7 3.9C8.4 21.2 6 18 6 13.5z" fill="#5fe08a" opacity=".9"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-reload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.8-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7" r="1.2" fill="currentColor"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/></symbol>
+  <symbol id="i-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" fill="currentColor"/><path d="M3 9.5h18" stroke="#fff" stroke-opacity=".35" stroke-width="1.2"/></symbol>
+  <symbol id="i-folder-o" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2.4"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></symbol>
+  <symbol id="i-folder-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/><path d="M12 10.5v6M9 13.5h6"/></symbol>
+  <symbol id="i-user-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.5" cy="8" r="4"/><path d="M2.5 20c.6-3.6 3.4-6 7-6 1.6 0 3 .5 4.1 1.3"/><path d="M18.5 13v7M15 16.5h7"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-tree" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="5" rx="1"/><rect x="12" y="10" width="9" height="4.5" rx="1"/><rect x="12" y="17" width="9" height="4.5" rx="1"/><path d="M6.5 8v11.2H12M6.5 12.2H12"/></symbol>
+  <symbol id="i-tri" viewBox="0 0 24 24"><path d="M9 6.5 15.5 12 9 17.5z" fill="currentColor"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 3.5 3.5v1.5h-11v-1.5L10 10z"/><path d="M12 15v6"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-kbd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+</svg>
+
+<img class="deco" id="deco" alt="" hidden>
+
+<!-- แถวแท็บ -->
+<nav class="tabs" id="tabs">
+  <span class="logo" title="WCR Hub"><img src="/brand/logo.svg" alt="" onerror="this.parentNode.classList.add('fb')"></span>
+  <button class="tab on" data-tab="hub">สารบัญ</button>
+  <span id="app-tabs" class="app-tabs"></span>
+  <button class="tab add" data-tab="add" title="เพิ่มแอป">＋</button>
+  <span class="sp"></span>
+  <button class="iconbtn" id="newprof" title="สร้างโปรไฟล์ใหม่"><svg><use href="#i-user-plus"/></svg></button>
+  <button class="iconbtn" id="reload" title="รีโหลดรายชื่อ (F5)"><svg><use href="#i-reload"/></svg></button>
+  <div class="combo right" id="c-set"></div>
+  <span class="winbtns" id="winbtns" hidden>
+    <button class="iconbtn" id="pin" title="ปักหมุด · ไม่ซ่อนเองเมื่อคลิกข้างนอก"><svg><use href="#i-pin"/></svg></button>
+    <button class="iconbtn wx" id="hidebtn" title="ซ่อน (Esc) · เรียกกลับด้วย Ctrl+Alt+Space หรือไอคอนที่ถาด"><svg><use href="#i-x"/></svg></button>
+  </span>
+</nav>
+
+<!-- ===== แท็บสารบัญ ===== -->
+<main class="hub" id="hub">
+  <div class="search">
+    <svg><use href="#i-search"/></svg>
+    <input id="q" placeholder="ค้นหา…" autocomplete="off" spellcheck="false">
+    <kbd>Ctrl K</kbd>
+  </div>
+
+  <div class="filters" id="filters">
+    <div class="seg" id="seg">
+      <button data-b="all">ทั้งหมด <span class="n" id="n-all"></span></button>
+      <button data-b="chrome" title="Chrome"><svg class="bi"><use href="#i-chrome"/></svg><span class="lbl">Chrome</span> <span class="n" id="n-chrome"></span></button>
+      <button data-b="edge" title="Edge"><svg class="bi"><use href="#i-edge"/></svg><span class="lbl">Edge</span> <span class="n" id="n-edge"></span></button>
+    </div>
+    <button class="toggle" id="starF" title="เฉพาะที่ติดดาว"><span class="st">★</span><span class="n" id="n-star"></span></button>
+    <div class="combo" id="c-tag"></div>
+    <button class="clear" id="clear" hidden title="ล้างตัวกรอง (Esc)"><svg><use href="#i-x"/></svg>ล้าง</button>
+    <span class="sp"></span>
+    <button class="iconbtn sm" id="newgroup" title="กลุ่มใหม่" hidden><svg><use href="#i-folder-plus"/></svg></button>
+    <div class="seg ico" id="viewseg">
+      <button data-v="list" title="มุมมองรายการ"><svg><use href="#i-list"/></svg></button>
+      <button data-v="tree" title="มุมมองต้นไม้ (กลุ่ม)"><svg><use href="#i-tree"/></svg></button>
+    </div>
+    <div class="combo right" id="c-sort"></div>
+  </div>
+
+  <div class="tbl" id="tbl">
+    <table>
+      <colgroup><col style="width:42px"><col style="width:34%"><col style="width:25%"><col><col style="width:110px"><col style="width:96px"></colgroup>
+      <thead><tr>
+        <th></th>
+        <th class="s" data-k="name">โปรไฟล์ <span class="ar"></span></th>
+        <th class="s" data-k="email">อีเมล <span class="ar"></span></th>
+        <th class="s" data-k="tag">แท็ก <span class="ar"></span></th>
+        <th class="s" data-k="last">ใช้ล่าสุด <span class="ar"></span></th>
+        <th class="r">แก้ / เปิด</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden></div>
+  </div>
+
+  <footer class="status">
+    <span id="count"></span>
+    <span class="keys" title="↑↓ เลือก · Enter เปิด · Shift+Enter เปิดเปล่า · F2 แก้ · Ctrl+D ติดดาว · F5 รีโหลด · Ctrl+K ค้นหา · Esc ล้างคำค้น · ←/→ พับ/กางกลุ่ม (มุมมองต้นไม้)"><svg><use href="#i-kbd"/></svg></span>
+    <span class="sp"></span>
+    <span class="go-to" id="goto"></span>
+    <div class="cl" id="cl">
+      <button class="cl-chip" title="ต่อยอดเองได้ด้วย Claude">✳ Claude</button>
+      <div class="cl-pop">
+        <div class="cl-h">ต่อยอดเองได้ · สั่ง Claude</div>
+        <div class="cl-sub">คัดลอกคำสั่ง → วางใน Claude Code · Claude จะรู้ว่าต้องแก้ WCR Hub ตัวนี้</div>
+        <div class="cl-cmd"><code>/wcr-hub</code><input id="cl-in" placeholder="อยากให้เพิ่ม/แก้อะไร…"><button class="btn primary sm" id="cl-copy">คัดลอก</button></div>
+        <div class="cl-ex-h">ตัวอย่าง (กดเพื่อคัดลอก)</div>
+        <div class="cl-ex" id="cl-ex">
+          <span>เพิ่มธีมสีม่วง</span>
+          <span>เพิ่มคอลัมน์เบอร์โทร</span>
+          <span>ทำแอปจดยอดขายรายวัน</span>
+          <span>เพิ่มช่องโน้ตในโปรไฟล์</span>
+        </div>
+      </div>
+    </div>
+  </footer>
+</main>
+
+<!-- แผงแอป (iframe ใส่ตอนกดแท็บครั้งแรก) -->
+<div id="app-panels"></div>
+
+<!-- ===== แท็บ ＋ เพิ่มแอป ===== -->
+<section class="panel" id="p-add">
+  <div class="add-wrap">
+    <h2>ต่อยอด WCR Hub เป็นแอปของตัวเอง</h2>
+    <p class="muted2">แอป 1 ตัว = โฟลเดอร์ 1 โฟลเดอร์ · เปิด WCR Hub ใหม่แล้วแท็บใหม่ขึ้นเอง</p>
+    <div class="hint-box big">ง่ายสุด: เปิด Claude Code แล้วพิมพ์
+      <div class="cl-cmd wide"><code>/wcr-hub</code><input id="add-in" value="ทำแอปจดยอดขายรายวัน"><button class="btn primary sm" id="add-copy">คัดลอก</button></div>
+      สกิลรู้โครงนี้ทั้งหมด สร้างโฟลเดอร์ + หน้าแอปให้เอง</div>
+    <pre class="code">data\apps\
+  ยอดขาย\              ← 1 แอป = 1 โฟลเดอร์ (ชื่อโฟลเดอร์ = a-z 0-9 -)
+    app.json           ← { "id": "sales", "name": "ยอดขาย", "icon": "💰", "order": 20 }
+    index.html         ← หน้าตาแอป (HTML/CSS/JS ธรรมดา)</pre>
+    <p class="muted2" style="margin:14px 0 4px">ในแอปใส่ <code class="k">&lt;script src="/web/hub-bridge.js"&gt;&lt;/script&gt;</code> แล้วเรียกใช้ได้เลย:</p>
+    <pre class="code">const list = await hub.profiles()          // รายชื่อโปรไฟล์ (ชื่อ · อีเมล · แท็ก · ดาว · กลุ่ม)
+await hub.open('chrome|Profile 4')         // เปิดโปรไฟล์ + ลิงก์ประจำ
+await hub.store.set('sales', data)         // เก็บข้อมูลของแอปไว้ในเครื่อง
+const data = await hub.store.get('sales')
+hub.on('theme', vars => …)                 // สีธีมมาเองใน var(--accent) var(--win) var(--ink) …</pre>
+  </div>
+</section>
+
+<!-- โหมด host: ขอบย่อขยายหน้าต่าง (มองไม่เห็น) -->
+<div class="rz" id="rz" hidden><i data-edge="t"></i><i data-edge="b"></i><i data-edge="l"></i><i data-edge="r"></i><i data-edge="tl"></i><i data-edge="tr"></i><i data-edge="bl"></i><i data-edge="br"></i></div>
+
+<div class="toast" id="toast"><span class="dot"></span><span id="toast-t"></span></div>
+
+<!-- popover: สร้างโปรไฟล์ใหม่ -->
+<div class="pop np" id="np" hidden>
+  <div class="np-h">สร้างโปรไฟล์ใหม่</div>
+  <div class="np-btns">
+    <button class="np-b" data-b="chrome"><svg><use href="#i-chrome"/></svg><span>Chrome</span></button>
+    <button class="np-b" data-b="edge"><svg><use href="#i-edge"/></svg><span>Edge</span></button>
+  </div>
+  <div class="np-g"><span class="lbl">ใส่กลุ่ม</span><div class="combo" id="c-npgroup"></div></div>
+</div>
+
+<!-- modal: แก้โปรไฟล์ -->
+<div class="scrim" id="scrim">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="m-head">
+      <div class="av" id="m-av"></div>
+      <div class="m-ttl"><h2 id="m-name"></h2><div class="sub" id="m-sub"></div></div>
+      <button class="ic x" id="m-x" title="ปิด (Esc)"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="m-body">
+      <div class="fld"><label>อีเมล</label><div class="box" id="m-mails"><input placeholder="พิมพ์อีเมลแล้วกด Enter"></div>
+        <div class="hint" id="m-mhint"></div></div>
+      <div class="fld"><label>แท็ก</label><div class="box" id="m-tags"><input placeholder="เพิ่มแท็ก…"></div><div class="sugg" id="m-sugg"></div></div>
+      <div class="fld"><label>กลุ่ม</label><div class="combo" id="c-mgroup"></div></div>
+      <div class="fld"><label>ลิงก์ที่เปิดทันทีตอนกด Enter</label><div class="urls" id="m-urls"></div>
+        <div class="addurl" id="m-addurl">+ เพิ่มลิงก์</div></div>
+    </div>
+    <div class="m-meta"><span id="m-dir"></span><span id="m-last"></span></div>
+    <div class="m-foot"><button class="btn" id="m-cancel">ยกเลิก</button><button class="btn primary" id="m-save">บันทึก</button></div>
+  </div>
+</div>
+
+<!-- modal: จัดการแท็ก -->
+<div class="scrim" id="tm-scrim">
+  <div class="modal tm" role="dialog" aria-modal="true">
+    <div class="m-head">
+      <div class="m-ttl"><h2>จัดการแท็ก</h2><div class="sub">แก้ที่นี่ = เปลี่ยนตามทุกโปรไฟล์</div></div>
+      <button class="ic x" id="tm-x" title="ปิด (Esc)"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="m-body tm-body">
+      <div class="tm-add">
+        <label class="tm-dot" id="tm-newdot" title="เลือกสี"><input type="color" id="tm-newc"></label>
+        <input class="tm-name" id="tm-new" placeholder="ชื่อแท็กใหม่…">
+        <button class="btn primary" id="tm-addbtn">เพิ่ม</button>
+      </div>
+      <div class="tm-msg" id="tm-msg" hidden></div>
+      <div class="tm-list" id="tm-list"></div>
+    </div>
+    <div class="m-foot"><span class="sub" style="margin-right:auto;align-self:center">กดจุดสี = เปลี่ยนสี · คลิกชื่อ = เปลี่ยนชื่อ</span><button class="btn primary" id="tm-done">เสร็จ</button></div>
+  </div>
+</div>
+
+<!-- modal: สร้างธีม -->
+<div class="scrim" id="te-scrim">
+  <div class="modal te" role="dialog" aria-modal="true">
+    <div class="m-head">
+      <div class="m-ttl"><h2>สร้างธีมของฉัน</h2><div class="sub">เริ่มจากธีมที่เลือกอยู่ · ปรับแล้วเห็นผลทันทีด้านหลัง</div></div>
+      <button class="ic x" id="te-x" title="ปิด (Esc)"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="m-body">
+      <div class="fld"><label>ชื่อธีม</label><input class="te-name" id="te-name"></div>
+      <div class="te-grid" id="te-grid"></div>
+      <div class="te-row"><span class="k">ความโค้งมุม</span><input type="range" id="te-radius" min="0" max="20"><code id="te-rv"></code></div>
+      <div class="fld"><label>ไฟล์ธีม (ส่งให้ทีมได้)</label><pre class="json" id="te-json"></pre>
+        <div class="hint">กดบันทึก → ได้ไฟล์ในโฟลเดอร์ <b>themes\</b> ของเครื่องนี้ · ส่งไฟล์ให้เพื่อนวางในโฟลเดอร์เดียวกัน ธีมขึ้นในเมนูธีมเอง</div></div>
+    </div>
+    <div class="m-foot">
+      <button class="btn" id="te-copy">คัดลอกไฟล์ธีม</button>
+      <span class="sp"></span>
+      <button class="btn" id="te-cancel">ยกเลิก</button>
+      <button class="btn primary" id="te-save">บันทึกธีม</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

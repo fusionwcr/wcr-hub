@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 200">
+  <g fill="#e85d9b" opacity=".13">
+    <g transform="translate(370 40) rotate(-20)"><ellipse cx="0" cy="8" rx="12" ry="10"/><circle cx="-12" cy="-6" r="5"/><circle cx="-4" cy="-13" r="5"/><circle cx="5" cy="-13" r="5"/><circle cx="13" cy="-6" r="5"/></g>
+    <g transform="translate(320 95) rotate(-35)"><ellipse cx="0" cy="8" rx="12" ry="10"/><circle cx="-12" cy="-6" r="5"/><circle cx="-4" cy="-13" r="5"/><circle cx="5" cy="-13" r="5"/><circle cx="13" cy="-6" r="5"/></g>
+    <g transform="translate(395 135) rotate(10)"><ellipse cx="0" cy="8" rx="12" ry="10"/><circle cx="-12" cy="-6" r="5"/><circle cx="-4" cy="-13" r="5"/><circle cx="5" cy="-13" r="5"/><circle cx="13" cy="-6" r="5"/></g>
+    <g transform="translate(270 30) rotate(15)"><ellipse cx="0" cy="8" rx="12" ry="10"/><circle cx="-12" cy="-6" r="5"/><circle cx="-4" cy="-13" r="5"/><circle cx="5" cy="-13" r="5"/><circle cx="13" cy="-6" r="5"/></g>
+  </g>
+</svg>

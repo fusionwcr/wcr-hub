@@ -1,0 +1,19 @@
+{
+  "id": "paper", "name": "ถนอมตา · กระดาษ", "radius": 14, "tagStrength": 85, "decoration": null,
+  "colors": {
+    "win": "#fbf7ef",
+    "surface": "#f4eee2",
+    "sunken": "#ece4d4",
+    "input": "#fffdf8",
+    "ink": "#3b3226",
+    "ink2": "#7a6c58",
+    "ink3": "#a89a84",
+    "line": "#e6dccb",
+    "line2": "#d4c6ae",
+    "accent": "#b45309",
+    "accent-ink": "#ffffff",
+    "hover": "#f6efe1",
+    "sel": "#f1e2c6",
+    "star": "#d97706"
+  }
+}

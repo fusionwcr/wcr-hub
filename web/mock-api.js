@@ -1,0 +1,184 @@
+/* WCR Hub — API ปลอม (เปิดด้วย ?mock=1) ไว้เทส UI โดยไม่มี server
+ *   ?mock=1&n=200   ขยายเป็น 200 โปรไฟล์ (เทสความเร็ว)
+ *   ?mock=1&reset=1 ล้างข้อมูลที่ mock เคยบันทึก (localStorage)
+ *   ?mock=1&lat=80  หน่วงทุกคำขอ 80 ms
+ * ข้อมูลที่บันทึกเก็บใน localStorage (คีย์ขึ้นต้น wcrhub.mock.)
+ */
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var N = Math.max(0, Math.min(2000, parseInt(qs.get('n') || '0', 10) || 0));
+  var LAT = Math.max(0, parseInt(qs.get('lat') || '0', 10) || 0);
+  var LS = 'wcrhub.mock.' + (N ? 'n' + N + '.' : '');
+  if (qs.get('reset') === '1') {
+    Object.keys(localStorage).forEach(function (k) { if (k.indexOf('wcrhub.mock.') === 0) localStorage.removeItem(k); });
+  }
+  function lsGet(k, def) { try { var v = localStorage.getItem(LS + k); return v == null ? def : JSON.parse(v); } catch (e) { return def; } }
+  function lsSet(k, v) { localStorage.setItem(LS + k, JSON.stringify(v)); }
+  var clone = function (o) { return o == null ? o : JSON.parse(JSON.stringify(o)); };
+
+  /* ---------- ธีมติดเครื่อง 6 แบบ (ค่าเดียวกับม็อคอัพ v3 / themes/*.json) ---------- */
+  function T(id, name, radius, tagStrength, decoration, c) {
+    return { id: id, name: name, radius: radius, tagStrength: tagStrength, decoration: decoration, colors: c, builtin: true };
+  }
+  var THEMES = [
+    T('light', 'สว่าง · ฟ้า', 10, 100, null, { win: '#ffffff', surface: '#fafbfc', sunken: '#f1f3f7', input: '#fbfcfe', ink: '#1f2937', ink2: '#6b7280', ink3: '#9ca3af', line: '#e5e7eb', line2: '#d1d5db', accent: '#2563eb', 'accent-ink': '#ffffff', hover: '#f5f8ff', sel: '#dbe8fe', star: '#f59e0b' }),
+    T('paper', 'ถนอมตา · กระดาษ', 14, 85, null, { win: '#fbf7ef', surface: '#f4eee2', sunken: '#ece4d4', input: '#fffdf8', ink: '#3b3226', ink2: '#7a6c58', ink3: '#a89a84', line: '#e6dccb', line2: '#d4c6ae', accent: '#b45309', 'accent-ink': '#ffffff', hover: '#f6efe1', sel: '#f1e2c6', star: '#d97706' }),
+    T('dark', 'มืด · กลางคืน', 10, 45, null, { win: '#1e2128', surface: '#24272f', sunken: '#2c3039', input: '#191c22', ink: '#e5e7eb', ink2: '#a1a7b3', ink3: '#6b7280', line: '#2f333c', line2: '#3d424d', accent: '#60a5fa', 'accent-ink': '#0b1220', hover: '#262b35', sel: '#1e3a5f', star: '#fbbf24' }),
+    T('forest', 'ต้นไม้ · ป่า', 14, 90, 'leaf', { win: '#f6faf4', surface: '#eef5ea', sunken: '#e2eddb', input: '#fbfdf9', ink: '#1f3326', ink2: '#5b7563', ink3: '#93a898', line: '#dce8d5', line2: '#c3d6ba', accent: '#2f7d4f', 'accent-ink': '#ffffff', hover: '#edf6e8', sel: '#d4ead0', star: '#d9a520' }),
+    T('kitty', 'คิตตี้ · แมวเหมียว', 18, 90, 'paw', { win: '#fff7fa', surface: '#ffeef4', sunken: '#ffe3ec', input: '#fffbfd', ink: '#4a2a3a', ink2: '#9a6b80', ink3: '#c9a1b2', line: '#f8dbe6', line2: '#f0c3d4', accent: '#e85d9b', 'accent-ink': '#ffffff', hover: '#fff0f6', sel: '#ffd9e8', star: '#f59e0b' }),
+    T('ninja', 'นินจา · ราตรี', 3, 45, 'shuriken', { win: '#16171b', surface: '#1c1d22', sunken: '#24252b', input: '#121317', ink: '#e8e6e3', ink2: '#9b9893', ink3: '#66635f', line: '#2a2b31', line2: '#3a3b42', accent: '#e0322f', 'accent-ink': '#ffffff', hover: '#1f2026', sel: '#3a1d1f', star: '#e0322f' })
+  ];
+  var BUILTIN_IDS = THEMES.map(function (t) { return t.id; });
+
+  /* ---------- โปรไฟล์ตัวอย่าง (จากม็อคอัพ v3 · 20 Chrome + 3 Edge) ---------- */
+  // d=dir b=browser n=name m=autoEmails t=tags u=urls w=ใช้ล่าสุด c=สี s=ดาว g=กลุ่ม
+  var SEED = [
+    { d: 'Profile 26', b: 'chrome', n: 'TikTok Center', m: ['creator@example.com'], t: ['TikTok'], u: [], w: 'วันนี้ 13:39', c: '#e11d48', g: 'g-tikt01' },
+    { d: 'Profile 13', b: 'chrome', n: 'ร้านขนมบ้านสวน', m: [], t: [], u: [], w: 'วันนี้ 13:34', c: '#ea580c', s: 1, g: 'g-shop01' },
+    { d: 'Profile 19', b: 'chrome', n: 'ช่องทำอาหาร / 7.7K', m: [], t: ['TikTok'], u: ['https://www.tiktok.com'], w: '15/12/26', c: '#d97706', g: 'g-tikt01' },
+    { d: 'Profile 20', b: 'chrome', n: 'TT เล่าข่าวตอนเช้า', m: [], t: ['TikTok'], u: ['https://www.tiktok.com'], w: '15/12/26', c: '#0891b2', g: 'g-tikt01' },
+    { d: 'Profile 24', b: 'chrome', n: 'somchai.dev', m: [], t: [], u: [], w: '15/12/26', c: '#64748b' },
+    { d: 'Profile 1', b: 'chrome', n: 'Claude 02', m: ['ai.team02@example.com'], t: ['Claude'], u: ['https://claude.ai'], w: '15/12/26', c: '#c2410c', s: 1, g: 'g-aiai01' },
+    { d: 'Profile 4', b: 'chrome', n: 'Claude 01 - สูตร', m: ['ai.team01@example.com', 'marketing@example.com'], t: ['Claude'], u: ['https://claude.ai'], w: '15/12/26', c: '#b45309', s: 1, g: 'g-aiai01' },
+    { d: 'Profile 14', b: 'chrome', n: 'ร้านขนม-shop.sweet@example.com', m: ['shop.sweet@example.com'], t: [], u: [], w: '15/12/26', c: '#f59e0b', g: 'g-shop01' },
+    { d: 'Profile 17', b: 'chrome', n: 'design03@example.com', m: ['design03@example.com', 'design.backup@example.com'], t: ['Adobe'], u: [], w: '13/12/26', c: '#dc2626', g: 'g-adob01' },
+    { d: 'Profile 18', b: 'chrome', n: 'design01@example.com', m: ['design01@example.com', 'art.toy@example.com'], t: ['Adobe'], u: [], w: '12/12/26', c: '#9333ea', g: 'g-adob01' },
+    { d: 'Profile 25', b: 'chrome', n: 'SH Aff - สมหญิง', m: [], t: ['Shopee Affiliate'], u: ['https://affiliate.shopee.co.th'], w: '12/12/26', c: '#f97316', g: 'g-shop01' },
+    { d: 'Profile 21', b: 'chrome', n: 'mali.content@example.com', m: ['mali.content@example.com'], t: [], u: [], w: '12/12/26', c: '#db2777' },
+    { d: 'Profile 11', b: 'chrome', n: 'hr.', m: ['hr@example.com'], t: ['HR'], u: [], w: '08/12/26', c: '#059669', g: 'g-team01' },
+    { d: 'Profile 7', b: 'chrome', n: 'owner@บริษัท', m: ['owner@example.com'], t: [], u: [], w: '08/12/26', c: '#2563eb', s: 1, g: 'g-team01' },
+    { d: 'Profile 6', b: 'chrome', n: 'it@บริษัท', m: ['it.nas@example.com', 'it.data@example.com', 'it.support@example.com'], t: ['IT'], u: [], w: '07/12/26', c: '#4f46e5', g: 'g-team01' },
+    { d: 'Profile 9', b: 'chrome', n: 'Suda Jaidee', m: [], t: [], u: [], w: '07/12/26', c: '#0d9488' },
+    { d: 'Profile 22', b: 'chrome', n: 'Tool Box', m: ['toolbox@example.com'], t: [], u: [], w: '06/12/26', c: '#7c3aed' },
+    { d: 'Profile 16', b: 'chrome', n: 'PC08', m: [], t: [], u: [], w: '04/12/26', c: '#475569' },
+    { d: 'Default', b: 'chrome', n: 'Chrome ที่บ่งบอกความเป็นคุณ', m: [], t: [], u: [], w: '21/11/26', c: '#6b7280' },
+    { d: 'Profile 10', b: 'chrome', n: 'Meta AI เบอร์มือถือ', m: [], t: ['Meta'], u: ['https://www.meta.ai'], w: '03/10/26', c: '#1d4ed8', g: 'g-aiai01' },
+    { d: 'Profile 3', b: 'edge', n: 'Profile 3', m: ['edge.user@example.com'], t: [], u: [], w: '02/12/26', c: '#0284c7' },
+    { d: 'Default', b: 'edge', n: 'Profile 1', m: [], t: [], u: [], w: '20/11/26', c: '#0369a1' },
+    { d: 'Profile 1', b: 'edge', n: 'Profile 2', m: [], t: [], u: [], w: '14/11/26', c: '#0e7490' }
+  ];
+  var TAGS = { TikTok: '#db2777', Claude: '#c2410c', Adobe: '#dc2626', 'Shopee Affiliate': '#ea580c', Shopee: '#ea580c', HR: '#059669', IT: '#4f46e5', Meta: '#2563eb', 'แอด': '#7c3aed', 'บัญชีสำรอง': '#64748b' };
+  var GROUPS = [
+    { id: 'g-shop01', name: 'ร้านค้า', parent: null, collapsed: false, color: '#ea580c' },
+    { id: 'g-tikt01', name: 'TikTok', parent: 'g-shop01', collapsed: false, color: '#db2777' },
+    { id: 'g-aiai01', name: 'AI', parent: null, collapsed: false, color: '#c2410c' },
+    { id: 'g-team01', name: 'ทีมงาน', parent: null, collapsed: false, color: '#059669' },
+    { id: 'g-adob01', name: 'Adobe', parent: 'g-team01', collapsed: true, color: '#dc2626' }
+  ];
+
+  var now = new Date();
+  function whenToMs(w, i) {
+    var m = /^วันนี้ (\d+):(\d+)$/.exec(w);
+    if (m) { var d = new Date(now); d.setHours(+m[1], +m[2], 0, 0); return d.getTime(); }
+    m = /^(\d+)\/(\d+)\/(\d+)$/.exec(w);
+    if (m) return new Date(2000 + (+m[3]), +m[2] - 1, +m[1], 12, 0, 0).getTime() - i * 60000;
+    return 0;
+  }
+
+  /* ขยายเป็น N โปรไฟล์ (สุ่มแบบกำหนดผล ได้ชุดเดิมทุกครั้ง) */
+  var seed = 12345;
+  function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
+  function pick(a) { return a[Math.floor(rnd() * a.length)]; }
+  if (N > SEED.length) {
+    var W1 = ['ร้าน', 'แอด', 'Shop', 'TikTok', 'ไลฟ์', 'Claude', 'Page', 'บัญชี', 'Studio', 'ทีม', 'Aff', 'Media'];
+    var W2 = ['ขนมหวาน', 'ของฝาก', 'shop', 'team', 'ขนมไทย', 'สูตร', 'สำรอง', 'ของเล่น', 'toy', 'ข่าวเช้า', 'tools', 'นาฬิกา', 'ครีม', 'กาแฟ'];
+    var TT = ['TikTok', 'Claude', 'Adobe', 'Shopee Affiliate', 'HR', 'IT', 'Meta', 'แอด', 'บัญชีสำรอง'];
+    var CC = ['#e11d48', '#ea580c', '#d97706', '#0891b2', '#64748b', '#c2410c', '#9333ea', '#059669', '#2563eb', '#4f46e5', '#0d9488', '#7c3aed', '#db2777'];
+    var GG = [null, null, 'g-shop01', 'g-tikt01', 'g-aiai01', 'g-team01', 'g-adob01'];
+    for (var k = SEED.length, num = 100; k < N; k++, num++) {
+      var nm = pick(W1) + ' ' + pick(W2) + ' ' + num;
+      var em = rnd() < 0.6 ? [nm.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '') + num + '@example.com'] : [];
+      if (em.length && rnd() < 0.3) em.push('backup' + num + '@example.com');
+      var tg = rnd() < 0.55 ? [pick(TT)] : [];
+      if (tg.length && rnd() < 0.2) { var t2 = pick(TT); if (tg.indexOf(t2) < 0) tg.push(t2); }
+      SEED.push({ d: 'Profile ' + num, b: rnd() < 0.85 ? 'chrome' : 'edge', n: nm, m: em, t: tg, u: rnd() < 0.2 ? ['https://www.tiktok.com'] : [],
+        w: '', ts: now.getTime() - Math.floor(rnd() * 90 * 86400000), c: pick(CC), s: rnd() < 0.08 ? 1 : 0, g: pick(GG) });
+    }
+  }
+
+  var BASE = SEED.map(function (p, i) {
+    return { key: p.b + '|' + p.d, browser: p.b, dir: p.d, name: p.n, color: p.c,
+      lastUsed: p.ts || whenToMs(p.w, i), autoEmails: p.m.slice(), gaiaName: '' };
+  });
+
+  function seedData() {
+    var prof = {};
+    SEED.forEach(function (p) {
+      if (p.t.length || p.u.length || p.s || p.g) {
+        prof[p.b + '|' + p.d] = { emails: null, tags: p.t.slice(), urls: p.u.slice(), star: !!p.s, group: p.g || null };
+      }
+    });
+    var tags = {}; Object.keys(TAGS).forEach(function (t) { tags[t] = { color: TAGS[t] }; });
+    return { version: 2, profiles: prof, tags: tags, groups: clone(GROUPS) };
+  }
+  var DEFAULT_SETTINGS = { theme: 'light', sort: 'last', sortDir: -1, starsFirst: true, browser: 'all', view: 'list' };
+
+  function scan() {
+    var extra = lsGet('extra', []);
+    return BASE.concat(extra).map(clone);
+  }
+  function userThemes() { return lsGet('themes', []); }
+
+  function fail(status, msg) { var e = new Error(msg); e.status = status; throw e; }
+
+  function route(method, path, body) {
+    var m;
+    if (method === 'GET' && path === '/api/boot') {
+      return {
+        version: 'mock', profiles: scan(), data: lsGet('data', null) || seedData(),
+        settings: lsGet('settings', null) || clone(DEFAULT_SETTINGS),
+        themes: clone(THEMES).concat(userThemes().map(function (t) { t.builtin = false; return t; })),
+        apps: [{ id: 'kanban', name: 'To-do', icon: '✅', order: 10, builtin: true }],
+        browsers: { chrome: true, edge: true }
+      };
+    }
+    if (method === 'GET' && path === '/api/profiles') return { profiles: scan() };
+    if (method === 'GET' && path === '/api/ping') return { ok: true };
+    if (method === 'POST' && path === '/api/bye') return { ok: true };
+    if (method === 'POST' && path === '/api/open') {
+      if (!body || (body.browser !== 'chrome' && body.browser !== 'edge')) fail(400, 'browser ไม่ถูกต้อง');
+      if (!scan().some(function (p) { return p.browser === body.browser && p.dir === body.dir; })) fail(400, 'ไม่พบโปรไฟล์ ' + body.dir);
+      var urls = body.urls || [];
+      if (urls.length > 10 || urls.some(function (u) { return !/^https?:\/\/[^\s"]+$/.test(u); })) fail(400, 'ลิงก์ไม่ถูกต้อง');
+      console.info('[mock] open', body.browser, body.dir, urls.join(' '));
+      return { ok: true, dryRun: true };
+    }
+    if (method === 'POST' && path === '/api/new-profile') {
+      if (!body || (body.browser !== 'chrome' && body.browser !== 'edge')) fail(400, 'browser ไม่ถูกต้อง');
+      var all = scan(), max = 0;
+      all.forEach(function (p) { var mm = /^Profile (\d+)$/.exec(p.dir); if (p.browser === body.browser && mm) max = Math.max(max, +mm[1]); });
+      var dir = 'Profile ' + (max + 1), key = body.browser + '|' + dir;
+      var extra = lsGet('extra', []);
+      extra.push({ key: key, browser: body.browser, dir: dir, name: 'บุคคล ' + (extra.length + 1), color: '#16a34a', lastUsed: Date.now(), autoEmails: [], gaiaName: '' });
+      lsSet('extra', extra);
+      return { ok: true, key: key, dir: dir };
+    }
+    if (method === 'PUT' && path === '/api/data') { if (!body || typeof body !== 'object') fail(400, 'ข้อมูลไม่ถูกต้อง'); lsSet('data', body); return { ok: true }; }
+    if (method === 'PUT' && path === '/api/settings') { lsSet('settings', body || {}); return { ok: true }; }
+    if ((m = /^\/api\/themes\/([^/]+)$/.exec(path))) {
+      var id = decodeURIComponent(m[1]);
+      if (!/^[a-z0-9-]{1,40}$/.test(id)) fail(400, 'id ธีมไม่ถูกต้อง');
+      if (BUILTIN_IDS.indexOf(id) >= 0) fail(400, 'ธีมติดเครื่องแก้/ลบไม่ได้');
+      var list = userThemes().filter(function (t) { return t.id !== id; });
+      if (method === 'PUT') { var t = clone(body); t.id = id; delete t.builtin; list.push(t); lsSet('themes', list); return { ok: true }; }
+      if (method === 'DELETE') { lsSet('themes', list); return { ok: true }; }
+    }
+    if ((m = /^\/api\/store\/([^/]+)$/.exec(path))) {
+      var aid = decodeURIComponent(m[1]);
+      if (!/^[a-z0-9-]{1,40}$/.test(aid)) fail(400, 'appId ไม่ถูกต้อง');
+      if (method === 'GET') return lsGet('store.' + aid, null);
+      if (method === 'PUT') { lsSet('store.' + aid, body); return { ok: true }; }
+    }
+    fail(404, 'ไม่มี ' + method + ' ' + path);
+  }
+
+  window.__hubMock = {
+    handle: function (method, path, body) {
+      return new Promise(function (res, rej) {
+        var run = function () { try { res(clone(route(method, path, body))); } catch (e) { rej(e); } };
+        if (LAT) setTimeout(run, LAT); else Promise.resolve().then(run);
+      });
+    }
+  };
+})();

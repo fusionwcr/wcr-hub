@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>To-do</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="kanban.css">
+</head>
+<body>
+<div id="bar">
+  <input id="q" type="search" placeholder="ค้นหา…" autocomplete="off">
+  <span id="count"></span>
+  <span class="sp"></span>
+  <button id="addcol" class="btn">＋ คอลัมน์</button>
+</div>
+<div id="board"></div>
+<div id="ov" hidden></div>
+<div id="menu" hidden></div>
+<div id="toast" hidden></div>
+<script src="/web/hub-bridge.js"></script>
+<script src="kanban.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+Microsoft.Web.WebView2 1.0.4402.50 (NuGet, stable)
+Source: https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2 -> microsoft.web.webview2.1.0.4402.50.nupkg
+Files: lib/net462/Microsoft.Web.WebView2.Core.dll, lib/net462/Microsoft.Web.WebView2.WinForms.dll, runtimes/win-x64/native/WebView2Loader.dll, LICENSE.txt, NOTICE.txt
+Downloaded: 2026-12-16

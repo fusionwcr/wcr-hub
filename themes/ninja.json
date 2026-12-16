@@ -1,0 +1,19 @@
+{
+  "id": "ninja", "name": "นินจา · ราตรี", "radius": 3, "tagStrength": 45, "decoration": "shuriken",
+  "colors": {
+    "win": "#16171b",
+    "surface": "#1c1d22",
+    "sunken": "#24252b",
+    "input": "#121317",
+    "ink": "#e8e6e3",
+    "ink2": "#9b9893",
+    "ink3": "#66635f",
+    "line": "#2a2b31",
+    "line2": "#3a3b42",
+    "accent": "#e0322f",
+    "accent-ink": "#ffffff",
+    "hover": "#1f2026",
+    "sel": "#3a1d1f",
+    "star": "#e0322f"
+  }
+}

@@ -1,0 +1,5 @@
+host/bin/
+*.log
+*.tmp
+*.bak
+.claude/

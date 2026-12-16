@@ -1,0 +1,19 @@
+{
+  "id": "kitty", "name": "คิตตี้ · แมวเหมียว", "radius": 18, "tagStrength": 90, "decoration": "paw",
+  "colors": {
+    "win": "#fff7fa",
+    "surface": "#ffeef4",
+    "sunken": "#ffe3ec",
+    "input": "#fffbfd",
+    "ink": "#4a2a3a",
+    "ink2": "#9a6b80",
+    "ink3": "#c9a1b2",
+    "line": "#f8dbe6",
+    "line2": "#f0c3d4",
+    "accent": "#e85d9b",
+    "accent-ink": "#ffffff",
+    "hover": "#fff0f6",
+    "sel": "#ffd9e8",
+    "star": "#f59e0b"
+  }
+}
