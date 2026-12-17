@@ -1,43 +1,63 @@
 ﻿<#
-  ปิด/เปิด การเซฟรหัสผ่านใหม่ใน Chrome + Edge (นโยบาย PasswordManagerEnabled = 0)
-  - ค่าเริ่มต้น = ผู้ใช้ Windows คนนี้ (HKCU) ไม่ต้อง Admin · -AllUsers = ทั้งเครื่อง (HKLM ต้อง Admin)
-  - รหัสที่เซฟไว้แล้วยังอยู่และยังกรอกอัตโนมัติได้ · มีผลหลังปิดแล้วเปิดเบราว์เซอร์ใหม่
-  - -Revert = ลบค่านี้ออก (กลับเป็นแบบเดิม) · ลบคีย์ทิ้งเฉพาะถ้าว่างเปล่าหลังลบ
-  ใช้: powershell -NoProfile -ExecutionPolicy Bypass -File password-save.ps1 [-Revert] [-AllUsers] [-BackupDir <โฟลเดอร์>]
+  นโยบายบริษัทเรื่องรหัสผ่านใน Chrome + Edge
+  1. ปิดการเซฟรหัสใหม่ในเบราว์เซอร์ (PasswordManagerEnabled = 0)
+  2. ลงส่วนขยาย LastPass ให้ทุกโปรไฟล์อัตโนมัติ (ExtensionInstallForcelist) — ข้ามด้วย -NoLastPass
+  - ค่าเริ่มต้น = ผู้ใช้ Windows คนนี้ (HKCU) · -AllUsers = ทั้งเครื่อง (HKLM) · ทั้งสองแบบต้องใช้สิทธิ์ Admin (Windows ล็อกคีย์ Policies)
+  - รหัสที่เซฟไว้แล้วยังอยู่ · มีผลหลังปิดแล้วเปิดเบราว์เซอร์ใหม่
+  - -Revert = ลบเฉพาะค่าที่สคริปต์นี้ใส่ (รายการส่วนขยายอื่นไม่แตะ) · ลบคีย์ทิ้งเฉพาะถ้าว่างหลังลบ
+  ใช้: powershell -NoProfile -ExecutionPolicy Bypass -File password-save.ps1 [-Revert] [-AllUsers] [-NoLastPass] [-BackupDir <โฟลเดอร์>]
 #>
-param([switch]$Revert, [switch]$AllUsers, [string]$BackupDir)
+param([switch]$Revert, [switch]$AllUsers, [switch]$NoLastPass, [string]$BackupDir)
 $ErrorActionPreference = 'Stop'
 $hive = if ($AllUsers) { 'HKLM:\SOFTWARE\Policies' } else { 'HKCU:\Software\Policies' }
 $regHive = if ($AllUsers) { 'HKLM\SOFTWARE\Policies' } else { 'HKCU\Software\Policies' }
-$keys = [ordered]@{ 'Chrome' = 'Google\Chrome'; 'Edge' = 'Microsoft\Edge' }
 $name = 'PasswordManagerEnabled'
+# LastPass จากร้านส่วนขยายทางการของแต่ละเบราว์เซอร์
+$cfg = [ordered]@{
+  'Chrome' = @{ key = 'Google\Chrome';  lp = 'hdokiejnpimakedhajhdlcegeplioahd;https://clients2.google.com/service/update2/crx' }
+  'Edge'   = @{ key = 'Microsoft\Edge'; lp = 'bbcinlkgjjkejfdpemiealijmmooekmp;https://edge.microsoft.com/extensionwebstorebase/v1/crx' }
+}
 
-function Read-Val($path) {
-  if (-not (Test-Path $path)) { return '(ไม่มีคีย์)' }
+function Read-Pw($path) {
+  if (-not (Test-Path $path)) { return '(ไม่มี)' }
   $v = (Get-ItemProperty -Path $path -Name $name -ErrorAction SilentlyContinue).$name
-  if ($null -eq $v) { '(ไม่มีค่า)' } else { "$v" }
+  if ($null -eq $v) { '(ไม่มี)' } else { "$v" }
+}
+function Find-Lp($fl, $entry) {
+  if (-not (Test-Path $fl)) { return $null }
+  $p = Get-ItemProperty -Path $fl
+  foreach ($n in (Get-Item $fl).GetValueNames()) { if ("$($p.$n)" -eq $entry) { return $n } }
+  return $null
+}
+function Remove-IfEmpty($path) {
+  if (Test-Path $path) { $k = Get-Item $path; if ($k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0) { Remove-Item $path } }
 }
 
 $rows = @()
-foreach ($b in $keys.Keys) {
-  $path = Join-Path $hive $keys[$b]
-  $before = Read-Val $path
+foreach ($b in $cfg.Keys) {
+  $path = Join-Path $hive $cfg[$b].key
+  $fl = Join-Path $path 'ExtensionInstallForcelist'
+  $entry = $cfg[$b].lp
+  $pwBefore = Read-Pw $path
+  $lpBefore = if (Find-Lp $fl $entry) { 'ลงอัตโนมัติ' } else { '(ไม่มี)' }
   if ($BackupDir -and (Test-Path $path)) {
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
-    $f = Join-Path $BackupDir ("policy-$b-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.reg')
-    & reg.exe export "$regHive\$($keys[$b])" $f /y | Out-Null
+    & reg.exe export "$regHive\$($cfg[$b].key)" (Join-Path $BackupDir ("policy-$b-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.reg')) /y | Out-Null
   }
   if ($Revert) {
-    if (Test-Path $path) {
-      Remove-ItemProperty -Path $path -Name $name -ErrorAction SilentlyContinue
-      $k = Get-Item $path
-      if ($k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0) { Remove-Item $path }
-    }
+    if (Test-Path $path) { Remove-ItemProperty -Path $path -Name $name -ErrorAction SilentlyContinue }
+    $n = Find-Lp $fl $entry; if ($n) { Remove-ItemProperty -Path $fl -Name $n }
+    Remove-IfEmpty $fl; Remove-IfEmpty $path
   } else {
     if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
     New-ItemProperty -Path $path -Name $name -PropertyType DWord -Value 0 -Force | Out-Null
+    if (-not $NoLastPass -and -not (Find-Lp $fl $entry)) {
+      if (-not (Test-Path $fl)) { New-Item -Path $fl -Force | Out-Null }
+      $used = @((Get-Item $fl).GetValueNames()); $i = 1; while ($used -contains "$i") { $i++ }   # ช่องว่างถัดไป ไม่ทับรายการเดิม
+      New-ItemProperty -Path $fl -Name "$i" -PropertyType String -Value $entry -Force | Out-Null
+    }
   }
-  $rows += [pscustomobject]@{ 'เบราว์เซอร์' = $b; 'คีย์' = "$regHive\$($keys[$b])"; 'เดิม' = $before; 'ใหม่' = (Read-Val $path) }
+  $rows += [pscustomobject]@{ 'เบราว์เซอร์' = $b; 'ปิดเซฟรหัส เดิม' = $pwBefore; 'ใหม่' = (Read-Pw $path); 'LastPass เดิม' = $lpBefore; 'ใหม่ ' = $(if (Find-Lp $fl $entry) { 'ลงอัตโนมัติ' } else { '(ไม่มี)' }) }
 }
 $rows | Format-Table -AutoSize | Out-String -Width 200
-if ($Revert) { 'เปิดให้เซฟรหัสได้ตามเดิมแล้ว (ปิดแล้วเปิดเบราว์เซอร์ใหม่)' } else { 'ปิดการเซฟรหัสใหม่แล้ว · รหัสเดิมยังอยู่ · มีผลหลังปิดแล้วเปิดเบราว์เซอร์ใหม่' }
+if ($Revert) { 'ย้อนกลับแล้ว: เซฟรหัสได้ตามเดิม · เลิกบังคับลง LastPass (ปิดแล้วเปิดเบราว์เซอร์ใหม่)' } else { 'เสร็จ: ปิดการเซฟรหัสใหม่ · LastPass จะลงเองในทุกโปรไฟล์หลังเปิดเบราว์เซอร์ใหม่ · ล็อกอิน LastPass ครั้งแรกในแต่ละโปรไฟล์' }

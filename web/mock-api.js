@@ -3,6 +3,7 @@
  *   ?mock=1&reset=1 ล้างข้อมูลที่ mock เคยบันทึก (localStorage)
  *   ?mock=1&lat=80  หน่วงทุกคำขอ 80 ms
  *   ?mock=1&running=chrome,edge  จำลอง browser เปิดอยู่ (ลบ/กู้คืนได้ 409) · &pickeroff=1 = Chrome ปิดหน้าเลือกโปรไฟล์
+ *   รหัสที่เซฟ (DESIGN §19): ข้อมูลสมมติ example.com · ครั้งแรกตอบ pending (จำลองกำลังสแกน) · &pw=0 = ไม่มีโปรไฟล์ไหนเซฟรหัส · &pw=na = เครื่องอ่านไม่ได้
  * ข้อมูลที่บันทึกเก็บใน localStorage (คีย์ขึ้นต้น wcrhub.mock.)
  */
 (function () {
@@ -139,6 +140,24 @@
 
   function fail(status, msg) { var e = new Error(msg); e.status = status; throw e; }
 
+  /* ---------- รหัสที่เซฟ (ข้อมูลสมมติ · ไม่มีรหัสผ่านเหมือน server จริง) ---------- */
+  var PW_SITES = ['www.example.com', 'shop.example.com', 'mail.example.org', 'ads.example.net', 'seller.example.com', 'bank.example.co.th', 'android: com.example.app', 'login.example.io', 'cms.example.org', 'pay.example.com'];
+  var PW_N = { 'chrome|Profile 4': 14, 'chrome|Profile 6': 9, 'chrome|Profile 7': 6, 'chrome|Profile 1': 3, 'chrome|Profile 25': 2, 'chrome|Profile 14': 1, 'edge|Default': 4, 'chrome|Profile 17': 2 };
+  var pwCalls = 0;
+  function pwItems(key) {
+    var n = PW_N[key] || 0;
+    if (!n && N) { var h = 0; for (var i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0; h = Math.abs(h); if (h % 3 === 0) n = 1 + h % 12; }
+    var out = [], base = now.getTime();
+    for (var j = 0; j < n; j++) {
+      var site = PW_SITES[(j * 7 + key.length) % PW_SITES.length];
+      out.push({ site: site, username: j % 5 === 4 ? '' : 'user' + ((j * 3 + key.length) % 6 + 1) + '@example.com',
+        lastUsed: j % 4 === 3 ? 0 : base - (j * 5 + 1) * 86400000 * 0.7, timesUsed: (j * 13) % 40, store: j % 3 === 0 ? 'account' : j % 5 === 1 ? 'both' : 'local' });
+    }
+    // ไม่ซ้ำ (เว็บ+ชื่อผู้ใช้) แบบ server · เรียงตามเว็บ
+    var seen = {}; out = out.filter(function (x) { var k = x.site + '\n' + x.username; if (seen[k]) return false; seen[k] = 1; return true; });
+    return out.sort(function (a, b) { return a.site.localeCompare(b.site) || a.username.localeCompare(b.username); });
+  }
+
   function route(method, path, body) {
     var m;
     if (method === 'GET' && path === '/api/boot') {
@@ -152,6 +171,18 @@
     }
     if (method === 'GET' && path === '/api/profiles') return { profiles: scan() };
     if (method === 'GET' && path === '/api/ping') return { ok: true };
+    if (method === 'GET' && path === '/api/passwords') {
+      if (qs.get('pw') === 'na') return { items: {}, scannedAt: 0, pending: false, unavailable: true };
+      if (pwCalls++ === 0) return { items: {}, scannedAt: 0, pending: true };
+      var items = {};
+      if (qs.get('pw') !== '0') scan().forEach(function (p) { var it = pwItems(p.key), us = {}; it.forEach(function (x) { if (x.username) us[x.username] = 1; }); items[p.key] = { count: it.length, accounts: Object.keys(us).length }; });
+      return { items: items, scannedAt: Date.now(), pending: false };
+    }
+    if (method === 'GET' && (m = /^\/api\/passwords\?key=([^&]*)$/.exec(path))) {
+      var pk = decodeURIComponent(m[1]);
+      if (!scan().some(function (p) { return p.key === pk; })) fail(400, 'ไม่พบโปรไฟล์นี้');
+      return { key: pk, items: qs.get('pw') === '0' ? [] : pwItems(pk) };
+    }
     if (method === 'POST' && path === '/api/bye') return { ok: true };
     if (method === 'POST' && path === '/api/open') {
       if (!body || (body.browser !== 'chrome' && body.browser !== 'edge')) fail(400, 'browser ไม่ถูกต้อง');

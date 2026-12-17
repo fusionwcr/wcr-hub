@@ -236,18 +236,21 @@ try {
             $set = $false
             foreach ($h in 'HKCU:\Software\Policies','HKLM:\SOFTWARE\Policies') { $v = (Get-ItemProperty -Path "$h\$b" -Name PasswordManagerEnabled -ErrorAction SilentlyContinue).PasswordManagerEnabled; if ($v -eq 0) { $set = $true } }
             if (-not $set) { $pwOff = $false }
+            $lpId = @{ 'Google\Chrome' = 'hdokiejnpimakedhajhdlcegeplioahd'; 'Microsoft\Edge' = 'bbcinlkgjjkejfdpemiealijmmooekmp' }[$b]; $lp = $false
+            foreach ($h in 'HKCU:\Software\Policies','HKLM:\SOFTWARE\Policies') { $fl = "$h\$b\ExtensionInstallForcelist"; if (Test-Path $fl) { $p = Get-ItemProperty $fl; foreach ($n in (Get-Item $fl).GetValueNames()) { if ("$($p.$n)" -like "$lpId;*") { $lp = $true } } } }
+            if (-not $lp) { $pwOff = $false }
         }
-        if ($pwOff) { $pwPolicy = 'ปิดไว้แล้ว' }
+        if ($pwOff) { $pwPolicy = 'ตั้งไว้แล้ว (ปิดเซฟรหัส + LastPass)' }
         else {
             Add-Type -AssemblyName System.Windows.Forms
-            $msg = "นโยบายบริษัท: ห้ามบันทึกรหัสผ่านไว้ในเบราว์เซอร์ Chrome / Edge`r`n`r`nปิดการบันทึกรหัสผ่านในเครื่องนี้เลยไหม?`r`n• รหัสที่เคยเซฟไว้ยังอยู่ (แค่จะไม่ถามเซฟอันใหม่)`r`n• Windows จะขอสิทธิ์ Admin — ถ้าไม่มีสิทธิ์ ให้ IT กดอนุญาต"
+            $msg = "นโยบายบริษัท: ห้ามบันทึกรหัสผ่านไว้ในเบราว์เซอร์ Chrome / Edge`r`n`r`nใช้ LastPass ของบริษัทแทน`r`n`r`nตั้งค่าเครื่องนี้เลยไหม?`r`n• ปิดการบันทึกรหัสผ่านใน Chrome / Edge (รหัสที่เคยเซฟไว้ยังอยู่)`r`n• ลงส่วนขยาย LastPass ให้ทุกโปรไฟล์อัตโนมัติ (ล็อกอิน LastPass ครั้งแรกในแต่ละโปรไฟล์)`r`n• Windows จะขอสิทธิ์ Admin — ถ้าไม่มีสิทธิ์ ให้ IT กดอนุญาต"
             $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'WCR Hub · นโยบายรหัสผ่าน', 'YesNo', 'Information')
             if ($ans -eq 'Yes') {
                 $ps = Join-Path $PSScriptRoot 'password-save.ps1'
                 try {
                     Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$ps`""
                     $ok = (Get-ItemProperty -Path 'HKCU:\Software\Policies\Google\Chrome' -Name PasswordManagerEnabled -ErrorAction SilentlyContinue).PasswordManagerEnabled -eq 0
-                    $pwPolicy = if ($ok) { 'ปิดการบันทึกรหัสผ่านแล้ว (เปิดเบราว์เซอร์ใหม่ถึงมีผล)' } else { 'ยังไม่สำเร็จ — ให้ IT รัน install\ปิดการเซฟรหัสผ่าน.cmd' }
+                    $pwPolicy = if ($ok) { 'ปิดการบันทึกรหัสผ่าน + ลง LastPass แล้ว (เปิดเบราว์เซอร์ใหม่ถึงมีผล)' } else { 'ยังไม่สำเร็จ — ให้ IT รัน install\ปิดการเซฟรหัสผ่าน.cmd' }
                 } catch { $pwPolicy = 'ไม่ได้รับสิทธิ์ Admin — ให้ IT รัน install\ปิดการเซฟรหัสผ่าน.cmd'; Write-Warn $pwPolicy }
             } else { $pwPolicy = 'ผู้ใช้เลือกไม่ปิด' }
         }

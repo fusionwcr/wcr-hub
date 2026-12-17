@@ -78,12 +78,15 @@
   // หลังเปิดโปรไฟล์ (โหมด host): host อ่านค่านี้เองตอนได้ {cmd:'opened'} · เก็บใน settings.json ด้วย
   var AFTER_OPEN = [['minimize', 'ย่อลงแถบงาน'], ['hide', 'ซ่อนไปที่ถาด'], ['stay', 'ค้างไว้']];
   var isAfterOpen = function (v) { return AFTER_OPEN.some(function (x) { return x[0] === v; }); };
-  var SORTS = [['last', 'ใช้ล่าสุด', -1], ['name', 'ชื่อ ก→ฮ / A→Z', 1], ['name-desc', 'ชื่อ ฮ→ก / Z→A', -1], ['email', 'อีเมล A→Z', 1], ['tag', 'แท็ก', 1], ['browser', 'เบราว์เซอร์', 1]];
+  var SORTS = [['last', 'ใช้ล่าสุด', -1], ['name', 'ชื่อ ก→ฮ / A→Z', 1], ['name-desc', 'ชื่อ ฮ→ก / Z→A', -1], ['email', 'อีเมล A→Z', 1], ['tag', 'แท็ก', 1], ['browser', 'เบราว์เซอร์', 1], ['pw', 'รหัสที่เซฟ มาก→น้อย', -1]];
   var S = { settings: null, data: null, themes: [], apps: [], browsers: { chrome: true, edge: true } };
   var P = [], PK = new Map();            // โปรไฟล์ที่รวมข้อมูลผู้ใช้แล้ว
   var G = new Map(), KIDS = new Map();   // กลุ่ม: id → group · parent('' = บนสุด) → ลูกเรียงชื่อ
   var sortedCache = null;
-  var qWords = [], tagF = null, starOnly = false;
+  var qWords = [], tagF = null, starOnly = false, pwOnly = false;
+  // รหัสผ่านที่เซฟในโปรไฟล์ (DESIGN §19) · server นับตอนว่าง → หน้าเว็บถามทีหลัง (ไม่อยู่ใน /api/boot)
+  // เก็บแค่ตัวเลขต่อโปรไฟล์ · รายชื่อเว็บ/ผู้ใช้โหลดตอนเปิด popover เท่านั้น ไม่เก็บค้าง
+  var PWS = { loaded: false, pending: true, unavailable: false, items: {}, sig: '' }, pwT = 0, pwTries = 0;
   var view = [], viewIdx = new Map(), rowsList = null, matchCount = 0, selKey = null;
   var flashKeys = new Set(), tmpCollapsed = new Set(), noneCollapsed = false, wasFiltering = false;
   var gEdit = null, gAsk = null, kbStack = [];
@@ -228,8 +231,10 @@
     p.avCls = avCls(p.color);
     p.whenTxt = fmtWhen(p.lastUsed);
     p.hay = [p.name, alias ? bname : '', p.dir, p.gaiaName].concat(p.emails, p.tags, p.urls).join(' ').toLowerCase();
+    setPw(p);
     return p;
   }
+  function setPw(p) { var it = PWS.items[p.key]; p.pw = it && typeof it.count === 'number' ? it : null; p.pwN = p.pw ? p.pw.count : 0; }
   function remerge(p) { Object.assign(p, merge(p.raw)); sortedCache = null; }
   function remergeAll() { P.forEach(function (p) { Object.assign(p, merge(p.raw)); }); sortedCache = null; }
   function rebuildAll(raw) { P = raw.map(merge); PK = new Map(P.map(function (p) { return [p.key, p]; })); sortedCache = null; }
@@ -261,16 +266,18 @@
       case 'email': r = ((a.emails[0] ? 0 : 1) - (b.emails[0] ? 0 : 1)) || coll.compare(a.emails[0] || '', b.emails[0] || '') * d; break;
       case 'tag': r = ((a.tags[0] ? 0 : 1) - (b.tags[0] ? 0 : 1)) || coll.compare(a.tags[0] || '', b.tags[0] || '') * d; break;
       case 'browser': r = coll.compare(a.browser, b.browser) * d || (b.lastUsed - a.lastUsed); break;
+      case 'pw': r = (a.pwN - b.pwN) * d || (b.lastUsed - a.lastUsed); break;
       default: r = (a.lastUsed - b.lastUsed) * d;
     }
     return r || coll.compare(a.name, b.name);
   }
   function sorted() { return sortedCache || (sortedCache = P.slice().sort(cmp)); }
-  function isFiltering() { return qWords.length > 0 || !!tagF || starOnly; }
+  function isFiltering() { return qWords.length > 0 || !!tagF || starOnly || pwOnly; }
   function match(p) {
     var b = S.settings.browser;
     if (b !== 'all' && p.browser !== b) return false;
     if (starOnly && !p.star) return false;
+    if (pwOnly && !(p.pwN > 0)) return false;
     if (tagF && (tagF === '__none' ? p.tags.length : p.tags.indexOf(tagF) < 0)) return false;
     for (var i = 0; i < qWords.length; i++) if (p.hay.indexOf(qWords[i]) < 0) return false;
     return true;
@@ -410,7 +417,7 @@
       label: function () { var cur = curSortId(); return icon('sort', 'lic') + '<b>' + esc((SORTS.filter(function (s) { return s[0] === cur; })[0] || ['', 'กำหนดเอง'])[1]) + '</b>'; },
       build: function () {
         var cur = curSortId();
-        return [{ h: 'เรียงตาม' }].concat(SORTS.map(function (s) { return { v: s[0], t: s[1], on: cur === s[0] }; }))
+        return [{ h: 'เรียงตาม' }].concat(SORTS.filter(function (s) { return s[0] !== 'pw' || !PWS.unavailable; }).map(function (s) { return { v: s[0], t: s[1], on: cur === s[0] }; }))
           .concat([{ sep: 1 }, { v: '__stars', t: '★ ติดดาวขึ้นบนสุดเสมอ', on: S.settings.starsFirst }]);
       },
       onPick: function (v) {
@@ -520,10 +527,17 @@
       '<td class="em ed-cell" title="คลิกเพื่อแก้อีเมล">' + (em.length ? '<div class="emw"><span class="mail">' + esc(em[0]) + '</span>' +
         (em.length > 1 ? '<span class="more" title="' + esc(em.slice(1).join('\n')) + '">+' + (em.length - 1) + '</span>' : '') + '</div>' : '<span class="muted">—</span>') + '</td>' +
       '<td class="tg ed-cell" title="คลิกเพื่อแก้แท็ก"><div class="tgw">' + (tags || '<span class="muted">—</span>') + '</div></td>' +
+      '<td class="pw">' + pwCell(p) + '</td>' +
       '<td class="when">' + p.whenTxt + '</td>' +
       '<td class="acts"><button class="ic ed" title="แก้ (F2)"></button><button class="ic go" title="เปิด (Enter)"></button></td></tr>';
     p.html = h; p.hd = depth;
     return h;
+  }
+  function pwCell(p) {
+    var it = p.pw;
+    if (it && it.count > 0) return '<button class="pwn" title="' + it.count + ' รหัส · ' + it.accounts + ' บัญชี — คลิกดูรายการ">' + it.count + '</button>';
+    if (!it && !PWS.unavailable && (!PWS.loaded || PWS.pending)) return '<span class="pww" title="กำลังนับรหัสที่เซฟ…">…</span>';
+    return '<span class="muted">—</span>';
   }
   function brName(p) { return p.browser === 'edge' ? 'Edge' : 'Chrome'; }
   function invalidateRows() { P.forEach(function (p) { p.html = null; }); }
@@ -538,16 +552,17 @@
     var id = r.none ? '__none' : r.g.id, pad = r.depth * 16;
     if (!r.none && gAsk === id) {
       var st = subtreeAll(id);
-      return '<tr class="grp ask" data-g="' + esc(id) + '"><td></td><td colspan="5" class="gc"><div class="gask" style="padding-left:' + pad + 'px">' +
+      return '<tr class="grp ask" data-g="' + esc(id) + '"><td></td><td colspan="6" class="gc"><div class="gask" style="padding-left:' + pad + 'px">' +
         '<span>ลบกลุ่ม <b>' + esc(r.g.name) + '</b>?' + (st.n ? ' โปรไฟล์ ' + st.n + ' ตัวจะไปอยู่ "ไม่มีกลุ่ม"' : '') + (st.kids ? ' · กลุ่มย่อยขึ้นไปชั้นบน' : '') + '</span>' +
         '<span class="sp"></span><button class="btn sm" data-gno>ยกเลิก</button><button class="btn danger sm" data-gyes>ลบ</button></div></td></tr>';
     }
     var editing = !r.none && gEdit === id;
     var name = editing ? '<input class="inl g" data-gedit value="' + esc(r.g.name) + '" maxlength="60">' : '<span class="gname">' + (r.none ? 'ไม่มีกลุ่ม' : esc(r.g.name)) + '</span>';
     return '<tr class="grp' + (r.collapsed ? ' col' : '') + (r.none ? ' none' : '') + '" data-g="' + esc(id) + '"' + (r.none || editing ? '' : ' draggable="true"') + '>' +
-      '<td></td><td colspan="4" class="gc"><div class="gw" style="padding-left:' + pad + 'px">' + icon('tri', 'tw') +
+      '<td></td><td colspan="3" class="gc"><div class="gw" style="padding-left:' + pad + 'px">' + icon('tri', 'tw') +
       '<svg class="gfold" style="color:' + (r.none ? 'var(--ink3)' : esc(r.g.color)) + '"><use href="#i-' + (r.none ? 'folder-o' : 'folder') + '"/></svg>' +
       name + '<span class="gcnt">' + r.count + '</span></div></td>' +
+      '<td class="pw gc">' + (r.pw > 0 ? '<span class="gpw" title="รวมรหัสที่เซฟในกลุ่มนี้">' + r.pw + '</span>' : '') + '</td><td class="gc"></td>' +
       '<td class="acts gc">' + (r.none ? '' : '<span class="gacts"><button class="ic" data-ga="ren" title="เปลี่ยนชื่อ">' + icon('edit') + '</button>' +
         '<button class="ic" data-ga="sub" title="กลุ่มย่อย">' + icon('plus') + '</button><button class="ic del" data-ga="del" title="ลบกลุ่ม">' + icon('trash') + '</button></span>') + '</td></tr>';
   }
@@ -565,12 +580,19 @@
     var filtering = isFiltering();
     var byG = new Map();
     list.forEach(function (p) { var g = p.group || ''; var a = byG.get(g); if (!a) byG.set(g, a = []); a.push(p); });
-    var cnt = new Map();
+    var cnt = new Map(), pws = new Map();
     function count(id) {
       if (cnt.has(id)) return cnt.get(id);
       var n = (byG.get(id) || []).length;
       (KIDS.get(id) || []).forEach(function (g) { n += count(g.id); });
       cnt.set(id, n); return n;
+    }
+    function pwSum(id) { // รวมรหัสที่เซฟของโปรไฟล์ในกลุ่ม (รวมกลุ่มย่อย · ตามตัวกรองเดียวกับจำนวน)
+      if (pws.has(id)) return pws.get(id);
+      var n = 0;
+      (byG.get(id) || []).forEach(function (p) { n += p.pwN; });
+      (KIDS.get(id) || []).forEach(function (g) { n += pwSum(g.id); });
+      pws.set(id, n); return n;
     }
     rowsList = []; view = [];
     (function walk(pid, depth) {
@@ -578,7 +600,7 @@
         var n = count(g.id);
         if (filtering && !n) return;
         var col = isCollapsed(g.id);
-        rowsList.push({ g: g, depth: depth, count: n, collapsed: col });
+        rowsList.push({ g: g, depth: depth, count: n, collapsed: col, pw: pwSum(g.id) });
         if (col) return;
         walk(g.id, depth + 1);
         (byG.get(g.id) || []).forEach(function (p) { rowsList.push({ p: p, depth: depth + 1 }); view.push(p); });
@@ -587,7 +609,7 @@
     var none = byG.get('') || [];
     if (!filtering || none.length) {
       var col = isCollapsed('__none');
-      rowsList.push({ none: true, depth: 0, count: none.length, collapsed: col });
+      rowsList.push({ none: true, depth: 0, count: none.length, collapsed: col, pw: none.reduce(function (a, p) { return a + p.pwN; }, 0) });
       if (!col) none.forEach(function (p) { rowsList.push({ p: p, depth: 1 }); view.push(p); });
     }
   }
@@ -620,7 +642,7 @@
     while (lo < hi) { var m = (lo + hi + 1) >> 1; if (offs[m] <= y) lo = m; else hi = m - 1; }
     return lo;
   }
-  var spacer = function (h) { return '<tr class="spc"><td colspan="6" style="height:' + h + 'px"></td></tr>'; };
+  var spacer = function (h) { return '<tr class="spc"><td colspan="7" style="height:' + h + 'px"></td></tr>'; };
   function paintWindow() {
     if (!headH) headH = tblEl.querySelector('thead').offsetHeight || 36;
     var n = items.length, ch = tblEl.clientHeight || 700, st = tblEl.scrollTop;
@@ -640,6 +662,7 @@
     if (fix) { computeOffsets(); paintWindow(); }
   }
   function onScroll() {
+    if (pwPop) closePwPop();   // popover ผูกกับแถว → เลื่อนตารางแล้วปิด
     if (scrollPending) return;
     scrollPending = true;
     requestAnimationFrame(function () {
@@ -668,7 +691,7 @@
     emp.hidden = items.length > 0;
     if (!emp.hidden) emp.textContent = P.length ? 'ไม่เจอโปรไฟล์ที่ตรงกับคำค้น' : 'ยังไม่พบโปรไฟล์ Chrome / Edge ในเครื่องนี้';
     $('count').textContent = matchCount === P.length ? P.length + ' โปรไฟล์' : matchCount + ' / ' + P.length;
-    $('clear').hidden = !(qEl.value.trim() || S.settings.browser !== 'all' || tagF || starOnly);
+    $('clear').hidden = !(qEl.value.trim() || S.settings.browser !== 'all' || tagF || starOnly || pwOnly);
     updateGoto();
     hub.perf.lastRows = performance.now() - t0;
   }
@@ -678,9 +701,12 @@
     requestAnimationFrame(function () { if (rowsPending) renderRows(); });
   }
   function renderChrome() {
-    var nC = 0, nE = 0, nS = 0;
-    P.forEach(function (p) { if (p.browser === 'edge') nE++; else nC++; if (p.star) nS++; });
+    var nC = 0, nE = 0, nS = 0, nP = 0;
+    P.forEach(function (p) { if (p.browser === 'edge') nE++; else nC++; if (p.star) nS++; if (p.pwN > 0) nP++; });
     $('n-all').textContent = P.length; $('n-chrome').textContent = nC; $('n-edge').textContent = nE; $('n-star').textContent = nS;
+    // ปุ่มกรอง 🔑 โผล่เฉพาะเมื่อมีโปรไฟล์ที่เซฟรหัสไว้ (ไม่มี = ไม่รก) · กดอยู่แล้วยังโชว์ไว้ให้กดออกได้
+    $('n-pw').textContent = nP; $('pwF').hidden = !(nP || pwOnly); $('pwF').classList.toggle('on', pwOnly);
+    document.body.classList.toggle('nopw', PWS.unavailable);
     var b = S.settings.browser;
     Array.prototype.forEach.call($('seg').children, function (x) { x.classList.toggle('on', x.dataset.b === b); });
     Array.prototype.forEach.call($('viewseg').children, function (x) { x.classList.toggle('on', x.dataset.v === S.settings.view); });
@@ -777,6 +803,7 @@
     }).catch(function (e) { if (manual) toast('รีโหลดไม่สำเร็จ: ' + e.message, true); })
       .then(function () {
         reloading = false;
+        schedulePw(2600);   // server ตรวจไฟล์รหัสผ่านใหม่หลังว่าง 2 วิ (เฉพาะโปรไฟล์ที่ไฟล์เปลี่ยน)
         setTimeout(function () { btn.classList.remove('spin'); }, Math.max(0, 350 - (Date.now() - t0)));
       });
   }
@@ -840,7 +867,7 @@
   /* ================= tag popover ================= */
   var tagPop = null;
   function closeTagPop() { if (tagPop) { tagPop.remove(); tagPop = null; } }
-  function closeFloating() { closeTagPop(); closeNP(); }
+  function closeFloating() { closeTagPop(); closeNP(); closePwPop(); }
   function openTagPop(p, td) {
     closeFloating(); closeCombos();
     var r = td.getBoundingClientRect();
@@ -894,12 +921,105 @@
   document.addEventListener('mousedown', function (e) {
     if (!e.target.closest) return;
     if (tagPop && !e.target.closest('.tagpop') && !e.target.closest('td.tg')) closeTagPop();
+    if (pwPop && !e.target.closest('.pwpop') && !e.target.closest('.pwn')) closePwPop();
     if (!$('np').hidden && !e.target.closest('#np') && !e.target.closest('#newprof')) closeNP();
   });
 
+  /* ================= รหัสผ่านที่เซฟ (DESIGN §19) ================= */
+  // ตัวเลขต่อโปรไฟล์: GET /api/passwords (server สแกนตอนว่าง · pending = ยังนับไม่เสร็จ → ถามซ้ำทุก 1.5 วิ)
+  function schedulePw(ms) { clearTimeout(pwT); pwTries = 0; pwT = setTimeout(loadPw, ms); }
+  function loadPw() {
+    clearTimeout(pwT); pwT = 0;
+    hub.api('GET', '/api/passwords').then(function (r) {
+      applyPw(r);
+      if (r && r.pending && ++pwTries < 80) pwT = setTimeout(loadPw, 1500);
+    }, function () { if (++pwTries < 10) pwT = setTimeout(loadPw, 5000); });
+  }
+  function applyPw(r) {
+    r = r || {};
+    var items = r.items && typeof r.items === 'object' && !Array.isArray(r.items) ? r.items : {};
+    var sig = JSON.stringify(items) + '|' + !!r.pending + '|' + !!r.unavailable;
+    PWS.loaded = true; PWS.pending = !!r.pending; PWS.unavailable = !!r.unavailable; PWS.items = items;
+    if (sig === PWS.sig) return;
+    PWS.sig = sig;
+    P.forEach(function (p) { setPw(p); p.html = null; });
+    sortedCache = null;
+    if (ready) { renderChrome(); renderRows(); }
+  }
+  // popover รายการ: เว็บ · ชื่อผู้ใช้ · ใช้ล่าสุด (ไม่มีรหัสผ่าน — server ไม่ได้อ่านมาเลย) · โหลดใหม่ทุกครั้งที่เปิด ไม่เก็บค้าง
+  var pwPop = null;
+  var PW_STORE = {
+    account: { chrome: 'เก็บในบัญชี Google ของโปรไฟล์นี้', edge: 'เก็บในบัญชี Microsoft ของโปรไฟล์นี้' },
+    both: { chrome: 'เก็บทั้งในเครื่องนี้และในบัญชี Google', edge: 'เก็บทั้งในเครื่องนี้และในบัญชี Microsoft' }
+  };
+  function closePwPop() { if (pwPop) { pwPop.el.remove(); pwPop = null; } }
+  function placePwPop() {
+    if (!pwPop) return;
+    var el = pwPop.el, r = pwPop.rect, w = el.offsetWidth, h = el.offsetHeight;
+    var top = r.bottom + 2;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 2);
+    var left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+    el.style.left = left + 'px'; el.style.top = top + 'px';
+  }
+  function openPwPop(p, td) {
+    if (pwPop && pwPop.key === p.key) { closePwPop(); return; }
+    closeFloating(); closeCombos();
+    var el = document.createElement('div'); el.className = 'pop pwpop';
+    el.innerHTML = '<div class="pp-h"><span class="pp-t">🔑 รหัสที่เซฟ</span><span class="pp-n"></span><button class="ic x" data-ppx title="ปิด (Esc)">' + icon('x') + '</button></div>' +
+      '<div class="pp-sub">' + esc(p.name) + ' · ' + brName(p) + '</div>' +
+      '<input class="pp-q" placeholder="ค้นเว็บ / ชื่อผู้ใช้…" autocomplete="off" spellcheck="false" hidden>' +
+      '<div class="pp-cols"><span>เว็บ</span><span>ชื่อผู้ใช้</span><span></span><span>ใช้ล่าสุด</span></div>' +
+      '<div class="pp-list"><div class="pp-empty">กำลังโหลด…</div></div>' +
+      '<div class="pp-foot">ไม่แสดงรหัสผ่าน · เห็นแค่เว็บและชื่อผู้ใช้</div>';
+    document.body.appendChild(el);
+    var me = pwPop = { el: el, key: p.key, browser: p.browser, rect: td.getBoundingClientRect(), items: null };
+    placePwPop();
+    var q = el.querySelector('.pp-q');
+    q.addEventListener('input', drawPwList);
+    q.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.stopPropagation(); closePwPop(); } });
+    el.addEventListener('click', function (e) { if (e.target.closest('[data-ppx]')) closePwPop(); });
+    hub.api('GET', '/api/passwords?key=' + encodeURIComponent(p.key)).then(function (r) {
+      if (pwPop !== me) return;
+      var it = (r && Array.isArray(r.items)) ? r.items : [];
+      me.items = it.map(function (x) {
+        var s = String(x.site || ''), u = String(x.username || '');
+        return { site: s, username: u, lastUsed: +x.lastUsed || 0, timesUsed: +x.timesUsed || 0, store: x.store, hay: (s + ' ' + u).toLowerCase() };
+      });
+      // ตัวเลขสดจากไฟล์ → อัปเดตช่องในตารางด้วยถ้าเปลี่ยน
+      var users = new Set(); me.items.forEach(function (x) { if (x.username) users.add(x.username.toLowerCase()); });
+      var cur = PWS.items[p.key], fresh = { count: me.items.length, accounts: users.size };
+      if (!cur || cur.count !== fresh.count || cur.accounts !== fresh.accounts) {
+        PWS.items[p.key] = fresh; PWS.sig = '';
+        var pp = PK.get(p.key); if (pp) { setPw(pp); pp.html = null; sortedCache = null; renderChrome(); renderRows(); }
+      }
+      el.querySelector('.pp-n').textContent = fresh.count + ' รายการ · ' + fresh.accounts + ' บัญชี';
+      q.hidden = me.items.length <= 8;
+      drawPwList();
+      placePwPop();
+      if (!q.hidden) q.focus();
+    }, function (e) {
+      if (pwPop !== me) return;
+      el.querySelector('.pp-list').innerHTML = '<div class="pp-empty">โหลดไม่สำเร็จ: ' + esc(e.message) + '</div>';
+      placePwPop();
+    });
+  }
+  function drawPwList() {
+    if (!pwPop || !pwPop.items) return;
+    var el = pwPop.el, f = el.querySelector('.pp-q').value.trim().toLowerCase(), last = null, bn = pwPop.browser;
+    var list = f ? pwPop.items.filter(function (x) { return x.hay.indexOf(f) >= 0; }) : pwPop.items;
+    el.querySelector('.pp-list').innerHTML = list.map(function (x) {
+      var same = x.site === last; last = x.site;
+      var st = PW_STORE[x.store];
+      return '<div class="pp-row' + (same ? ' cont' : '') + '"><span class="pp-site" title="' + esc(x.site) + '">' + (same ? '' : esc(x.site)) + '</span>' +
+        '<span class="pp-user" title="' + esc(x.username) + '">' + (x.username ? esc(x.username) : '<i>(ไม่มีชื่อผู้ใช้)</i>') + '</span>' +
+        '<span class="pp-st"' + (st ? ' title="' + esc(st[bn]) + '">☁' : '>') + '</span>' +
+        '<span class="pp-when"' + (x.timesUsed ? ' title="ใช้ ' + x.timesUsed + ' ครั้ง"' : '') + '>' + fmtWhen(x.lastUsed) + '</span></div>';
+    }).join('') || '<div class="pp-empty">' + (f ? 'ไม่เจอที่ตรงกับคำค้น' : 'ไม่มีรหัสที่เซฟ') + '</div>';
+  }
+
   /* ================= groups: actions ================= */
   function createGroup(parent) {
-    qEl.value = ''; qWords = []; tagF = null; starOnly = false; // ให้เห็นกลุ่มใหม่แน่ๆ
+    qEl.value = ''; qWords = []; tagF = null; starOnly = false; pwOnly = false; // ให้เห็นกลุ่มใหม่แน่ๆ
     var id = newGid();
     S.data.groups.push({ id: id, name: 'กลุ่มใหม่', parent: parent || null, collapsed: false, color: PALETTE[S.data.groups.length % PALETTE.length] });
     reindexGroups();
@@ -1007,6 +1127,7 @@
       var p = PK.get(tr.dataset.k); if (!p) return;
       if (selKey !== p.key) setSel(p.key);
       if (e.target.closest('.star')) return toggleStar(p);
+      if (e.target.closest('.pwn')) return openPwPop(p, e.target.closest('td'));
       if (e.target.closest('.nmt')) return editName(p, tr);
       if (e.target.closest('td.em')) return editEmail(p, e.target.closest('td'));
       if (e.target.closest('td.tg')) return openTagPop(p, e.target.closest('td'));
@@ -1049,8 +1170,9 @@
     var k = e.key, ctrl = e.ctrlKey || e.metaKey;
     // F5 / Ctrl+R = รีโหลดรายชื่อ (ห้ามรีโหลดทั้งหน้า → server จะได้ bye)
     if (k === 'F5' || (ctrl && (k === 'r' || k === 'R'))) { e.preventDefault(); if (!anyModal()) reload(true); return; }
-    if (e.target.closest && e.target.closest('.inl,.tagpop')) return;
+    if (e.target.closest && e.target.closest('.inl,.tagpop,.pwpop')) return;
     if (tagPop && k === 'Escape') { closeTagPop(); return; }
+    if (pwPop && k === 'Escape') { closePwPop(); return; }
     if (!$('np').hidden && k === 'Escape') { closeNP(); return; }
     if (k === 'Escape' && combos.some(function (c) { return c.open; })) { closeCombos(); return; }
     var m = anyModal();
@@ -1707,7 +1829,7 @@
   /* host: บอกว่ามีอะไรค้างเปิดอยู่ (modal · popover · combo · ช่องแก้ในแถว · ลาก) → host จะไม่ซ่อนหน้าต่างตอนเสีย focus */
   var modalOn = false, modalQ = false;
   function busyNow() {
-    return !!(drag || tagPop || !$('np').hidden || document.querySelector('.scrim.open,.combo.open,#rows .inl,.cl.pin'));
+    return !!(drag || tagPop || pwPop || !$('np').hidden || document.querySelector('.scrim.open,.combo.open,#rows .inl,.cl.pin'));
   }
   function syncModal() {
     modalQ = false;
@@ -1748,15 +1870,16 @@
       S.settings.view = b.dataset.v; saveSettings(); gEdit = gAsk = null; renderAll(); setSel(selKey, true);
     });
     $('starF').onclick = function () { starOnly = !starOnly; selKey = null; resetScroll = true; renderAll(); };
+    $('pwF').onclick = function () { pwOnly = !pwOnly; selKey = null; resetScroll = true; renderAll(); };
     $('clear').onclick = function () {
-      qEl.value = ''; qWords = []; tagF = null; starOnly = false; S.settings.browser = 'all'; saveSettings();
+      qEl.value = ''; qWords = []; tagF = null; starOnly = false; pwOnly = false; S.settings.browser = 'all'; saveSettings();
       selKey = null; renderAll(); qEl.focus();
     };
     $('newgroup').onclick = function () { createGroup(null); };
     document.querySelectorAll('th.s').forEach(function (th) {
       th.onclick = function () {
         var k = th.dataset.k, st = S.settings;
-        if (st.sort === k) st.sortDir = -st.sortDir; else { st.sort = k; st.sortDir = k === 'last' ? -1 : 1; }
+        if (st.sort === k) st.sortDir = -st.sortDir; else { st.sort = k; st.sortDir = k === 'last' || k === 'pw' ? -1 : 1; }
         sortedCache = null; saveSettings(); renderAll();
       };
     });
@@ -1805,6 +1928,7 @@
     lastReload = Date.now();
     qEl.focus();
     hub._startSession();
+    schedulePw(2500);   // นับรหัสที่เซฟ: server เริ่มสแกนหลังว่าง 2 วิ → ถามทีหลัง ไม่ถ่วงการเปิดหน้า
     readyRes(true);
   }
   function bootFail(e) {

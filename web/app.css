@@ -430,9 +430,12 @@ pre.code{background:var(--sunken);border-radius:8px;padding:10px 12px;font:12px/
 }
 @media (max-width:900px){
   table col:nth-child(2){width:31%!important}
-  table col:nth-child(3){width:24%!important}
-  table col:nth-child(5){width:88px!important}
-  table col:nth-child(6){width:82px!important}
+  table col:nth-child(3){width:23%!important}
+  table col:nth-child(5){width:50px!important}
+  table col:nth-child(6){width:88px!important}
+  table col:nth-child(7){width:82px!important}
+  th.pwh .t{display:none}
+  th.pwh,td.pw{padding-left:8px;padding-right:4px}
   td.acts{padding-left:6px;padding-right:8px}
   thead th.r{padding-right:10px}
   .when{font-size:12.5px}
@@ -485,3 +488,45 @@ pre.code{background:var(--sunken);border-radius:8px;padding:10px 12px;font:12px/
 .opt.segrow:hover{background:transparent}
 .opt.segrow .seg{width:100%;display:flex}
 .opt.segrow .seg button{flex:1;justify-content:center;padding:5px 6px;font-size:12px}
+
+/* รหัสผ่านที่เซฟในโปรไฟล์ (DESIGN §19) */
+th.pwh{padding-left:8px;padding-right:6px}
+th.pwh .ki{font-size:12px;margin-right:4px}
+th.pwh .t{margin-right:2px}
+td.pw{padding-left:8px;padding-right:6px}
+.pwn{border:1px solid transparent;background:var(--sunken);color:var(--ink);font:600 12.5px/1 var(--font);border-radius:999px;padding:4px 10px;min-width:30px;cursor:pointer}
+.pwn:hover{background:var(--win);border-color:var(--accent);color:var(--accent)}
+.pww{color:var(--ink3);letter-spacing:1px}
+.gpw{font-size:11px;color:var(--ink3);background:var(--sunken);border-radius:999px;padding:1px 8px}
+.toggle.pwf .st{font-size:12px}
+.toggle.pwf.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--win));color:var(--ink)}
+body.nopw table col:nth-child(5){width:0!important}
+body.nopw th.pwh,body.nopw td.pw{padding:0;font-size:0;border:0}
+body.nopw td.pw *{display:none}
+@media (max-width:640px){
+  table col:nth-child(5){width:0!important}
+  th.pwh,td.pw{padding:0!important;font-size:0}
+  th.pwh *,td.pw *{display:none}
+}
+.pwpop{width:440px;max-width:calc(100vw - 16px);padding:10px 10px 8px;display:flex;flex-direction:column;gap:6px}
+.pp-h{display:flex;align-items:center;gap:8px}
+.pp-t{font-weight:600}
+.pp-n{font-size:12px;color:var(--ink3)}
+.pp-h .x{margin-left:auto;width:28px;height:28px}
+.pp-sub{font-size:12px;color:var(--ink2);margin-top:-6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pp-q{width:100%;font:inherit;font-size:13px;padding:6px 9px;border:1.5px solid var(--line2);border-radius:8px;background:var(--input);color:var(--ink);outline:none}
+.pp-q:focus{border-color:var(--accent)}
+.pp-cols,.pp-row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) 16px 68px;gap:8px;align-items:center}
+.pp-cols{font-size:11px;color:var(--ink3);padding:0 6px;border-bottom:1px solid var(--line);padding-bottom:4px}
+.pp-list{max-height:300px;overflow:auto;margin:0 -4px;padding:0 4px}
+.pp-row{padding:6px 6px;border-radius:6px;font-size:13px}
+.pp-row:hover{background:var(--hover)}
+.pp-row:not(.cont){border-top:1px solid color-mix(in srgb,var(--line) 60%,var(--win))}
+.pp-row:first-child{border-top:0}
+.pp-site{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pp-user{color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pp-user i{color:var(--ink3)}
+.pp-st{color:var(--ink3);font-size:12px;text-align:center}
+.pp-when{font-size:12px;color:var(--ink3);text-align:right;white-space:nowrap}
+.pp-empty{color:var(--ink3);text-align:center;padding:18px 0;font-size:13px}
+.pp-foot{font-size:11px;color:var(--ink3);border-top:1px solid var(--line);padding-top:6px}

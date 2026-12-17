@@ -332,6 +332,8 @@ function Initialize-Cache {
   if (-not ($c -is [Collections.IDictionary]) -or [string]$c['v'] -ne '1') { $c = $script:DictType::new(); $c['v'] = 1 }
   if (-not ($c['ls'] -is [Collections.IDictionary])) { $c['ls'] = $script:DictType::new() }
   if (-not ($c['pf'] -is [Collections.IDictionary])) { $c['pf'] = $script:DictType::new() }
+  # pw = จำนวนรหัสที่เซฟต่อโปรไฟล์ (DESIGN §19): { "<โฟลเดอร์โปรไฟล์>": { m: ลายเซ็นไฟล์, c: จำนวน, a: บัญชี } } · ตัวเลขเท่านั้น ไม่มีเว็บ/ชื่อผู้ใช้
+  if (-not ($c['pw'] -is [Collections.IDictionary])) { $c['pw'] = $script:DictType::new() }
   $script:Cache = $c
 }
 function Save-Cache {
@@ -1075,6 +1077,255 @@ function Clear-OldTrash {
 }
 
 # =====================================================================
+#  รหัสผ่านที่เซฟในโปรไฟล์ (DESIGN §19) — ให้เจ้าของเห็นว่าโปรไฟล์ไหนเซฟรหัสไว้ กี่อัน บัญชีอะไร
+#  ความเป็นส่วนตัว (ห้ามหย่อน):
+#  - SELECT เฉพาะ origin_url, signon_realm, username_value, date_last_used, times_used
+#  - คอลัมน์ password_value ไม่เคยถูกอ่าน ไม่อยู่ใน SELECT ใดๆ · ไม่มีโค้ดถอดรหัสใดๆ
+#  - เว็บ/ชื่อผู้ใช้ อยู่ในหน่วยความจำชั่วคราวตอนตอบ ?key= เท่านั้น — ไม่ลง hub.log ไม่ลง cache.json/profiles.json
+#  - browser ถือไฟล์ไว้ → คัดลอกไป data\tmp\ (FileShare.ReadWrite) → อ่านสำเนาแบบ read-only → ลบสำเนาทันที (finally)
+#  SQLite: C:\Windows\System32\winsqlite3.dll (มากับ Windows) ผ่าน P/Invoke สั้นๆ (§16b) · คอมไพล์ครั้งแรก ~0.4 วิ นอกเส้นทางเปิดโปรแกรม
+#  สแกนตอนว่าง: เริ่มเมื่อไม่มี request (นอกจาก ping/passwords) ≥ 2 วิ · ทำทีละโปรไฟล์ · มี request เข้ามา = พักจนว่าง ≥ 250 ms
+#  สแกนเฉพาะโปรไฟล์ที่ไฟล์เปลี่ยน (เวลาแก้ไข+ขนาด) · /api/profiles (รีโหลด) = ตรวจใหม่
+# =====================================================================
+$script:PwTmpDir = [IO.Path]::Combine($DataRoot, 'tmp')
+$script:PwSql = 'SELECT origin_url, signon_realm, username_value, date_last_used, times_used FROM logins WHERE blacklisted_by_user = 0'
+$script:PwFiles = @(@('Login Data', 'local'), @('Login Data For Account', 'account'))
+$script:Pw = @{
+  Items = $script:DictType::new()          # "chrome|Profile 4" → @{ count; accounts }
+  Queue = [System.Collections.Generic.Queue[object]]::new()
+  Failed = @{}                             # โฟลเดอร์โปรไฟล์ → ลายเซ็นไฟล์ที่อ่านไม่ได้ (ไม่ลองซ้ำจนกว่าไฟล์จะเปลี่ยน)
+  Dirty = $true; ScannedAt = [long]0; Unavailable = $false; Loaded = $false
+  PassSw = $null; PassN = 0; PassAll = 0; PassBusyMs = [long]0
+}
+$script:PwBusySw = [Diagnostics.Stopwatch]::StartNew()   # เวลาตั้งแต่ request ล่าสุด (ไม่นับ ping / passwords)
+
+function Initialize-PwSqlite {
+  if ($script:Pw.Loaded) { return (-not $script:Pw.Unavailable) }
+  $script:Pw.Loaded = $true
+  try {
+    if (-not ('WcrHub.Sqlite' -as [type])) {
+      Add-Type -Namespace WcrHub -Name Sqlite -MemberDefinition @'
+[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_open_v2(byte[] filename, out IntPtr db, int flags, IntPtr vfs);
+[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)] public static extern int sqlite3_prepare16_v2(IntPtr db, string sql, int nByte, out IntPtr stmt, IntPtr tail);
+[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_step(IntPtr stmt);
+[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern IntPtr sqlite3_column_text16(IntPtr stmt, int col);
+[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern long sqlite3_column_int64(IntPtr stmt, int col);
+[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_finalize(IntPtr stmt);
+[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_close_v2(IntPtr db);
+'@
+    }
+    # ลบสำเนาที่ค้างจากรอบก่อน (เช่น server ถูกปิดกลางคัน) — แตะเฉพาะไฟล์ชื่อ pw-*.db ของเราเอง
+    if ([IO.Directory]::Exists($script:PwTmpDir)) {
+      foreach ($f in [IO.Directory]::GetFiles($script:PwTmpDir, 'pw-*.db*')) { try { [IO.File]::Delete($f) } catch { } }
+    }
+    return $true
+  } catch {
+    $script:Pw.Unavailable = $true
+    Write-HubLog ('pw: sqlite unavailable: ' + $_.Exception.Message)
+    return $false
+  }
+}
+
+function Get-PwFileSig([string]$path) {
+  $fi = [System.IO.FileInfo]::new($path)
+  if (-not $fi.Exists) { return '-' }
+  return [string]$fi.LastWriteTimeUtc.Ticks + ':' + $fi.Length
+}
+
+# เว็บที่แสดง = host ของ origin_url · android://<hash>@<แพ็กเกจ>/ → "android: <แพ็กเกจ>" · อื่นๆ = signon_realm
+function Get-PwSite([string]$origin, [string]$realm) {
+  if ($realm.StartsWith('android://')) {
+    $at = $realm.IndexOf('@')
+    if ($at -gt 0) { return 'android: ' + $realm.Substring($at + 1).TrimEnd('/') }
+    return $realm
+  }
+  foreach ($s in @($origin, $realm)) {
+    $u = $null
+    if ($s -and [Uri]::TryCreate($s, [UriKind]::Absolute, [ref]$u) -and ($u.Scheme -eq 'https' -or $u.Scheme -eq 'http') -and $u.Host) { return $u.Host }
+  }
+  if ($realm) { return $realm }
+  return $origin
+}
+
+# อ่าน 1 ไฟล์ (สำเนา) → เติมลง $acc: Dictionary "realm\nusername" → @{ site; username; lastUsed; timesUsed; store }
+# คืน $true = อ่านสำเร็จ (ไม่มีไฟล์ = สำเร็จ ได้ 0)
+function Read-PwFile([string]$path, [string]$store, $acc) {
+  if (-not [IO.File]::Exists($path)) { return $true }
+  [void][IO.Directory]::CreateDirectory($script:PwTmpDir)
+  $tmp = [IO.Path]::Combine($script:PwTmpDir, 'pw-' + [Guid]::NewGuid().ToString('N') + '.db')
+  $db = [IntPtr]::Zero; $st = [IntPtr]::Zero
+  try {
+    $src = [System.IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+      $dst = [System.IO.FileStream]::new($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+      try { $src.CopyTo($dst) } finally { $dst.Dispose() }
+    } finally { $src.Dispose() }
+    $rc = [WcrHub.Sqlite]::sqlite3_open_v2($script:Utf8.GetBytes($tmp + [char]0), [ref]$db, 1, [IntPtr]::Zero)   # 1 = SQLITE_OPEN_READONLY
+    if ($rc -ne 0) { throw "open rc=$rc" }
+    $rc = [WcrHub.Sqlite]::sqlite3_prepare16_v2($db, $script:PwSql, -1, [ref]$st, [IntPtr]::Zero)
+    if ($rc -ne 0) { throw "prepare rc=$rc" }
+    $n = 0
+    while ($n -lt 200000) {
+      $rc = [WcrHub.Sqlite]::sqlite3_step($st)
+      if ($rc -eq 101) { break }                 # SQLITE_DONE
+      if ($rc -ne 100) { throw "step rc=$rc" }   # SQLITE_ROW
+      $n++
+      $origin = [string][Runtime.InteropServices.Marshal]::PtrToStringUni([WcrHub.Sqlite]::sqlite3_column_text16($st, 0))
+      $realm = [string][Runtime.InteropServices.Marshal]::PtrToStringUni([WcrHub.Sqlite]::sqlite3_column_text16($st, 1))
+      $user = [string][Runtime.InteropServices.Marshal]::PtrToStringUni([WcrHub.Sqlite]::sqlite3_column_text16($st, 2))
+      $lu = [WcrHub.Sqlite]::sqlite3_column_int64($st, 3)
+      $tu = [WcrHub.Sqlite]::sqlite3_column_int64($st, 4)
+      # date_last_used = ไมโครวินาทีนับจาก 1601-01-01 (เวลาของ Chrome) → ms แบบ Unix
+      $luMs = [long]0
+      if ($lu -gt 11644473600000000) { $luMs = [long][Math]::Floor($lu / 1000) - 11644473600000 }
+      $k = $realm + "`n" + $user
+      $e = $acc[$k]
+      if ($null -eq $e) {
+        $acc[$k] = @{ site = (Get-PwSite $origin $realm); username = $user; lastUsed = $luMs; timesUsed = [long]$tu; store = $store }
+      } else {
+        # รายการเดียวกันอยู่ทั้งในเครื่องและในบัญชี Google/Microsoft → นับครั้งเดียว
+        if ($e.store -ne $store) { $e.store = 'both' }
+        if ($luMs -gt $e.lastUsed) { $e.lastUsed = $luMs }
+        if ($tu -gt $e.timesUsed) { $e.timesUsed = [long]$tu }
+      }
+    }
+    return $true
+  } finally {
+    if ($st -ne [IntPtr]::Zero) { [void][WcrHub.Sqlite]::sqlite3_finalize($st) }
+    if ($db -ne [IntPtr]::Zero) { [void][WcrHub.Sqlite]::sqlite3_close_v2($db) }
+    foreach ($f in @($tmp, ($tmp + '-journal'), ($tmp + '-wal'), ($tmp + '-shm'))) { try { if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) } } catch { } }
+  }
+}
+
+# อ่านทั้ง 2 ไฟล์ของโปรไฟล์ → Dictionary ของรายการ (ไม่ซ้ำ) · โยน exception ถ้าอ่านไม่ได้
+function Read-PwProfile([string]$profDir) {
+  $acc = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+  foreach ($pf in $script:PwFiles) { [void](Read-PwFile ([IO.Path]::Combine($profDir, $pf[0])) $pf[1] $acc) }
+  return , $acc
+}
+function Get-PwCounts($acc) {
+  $users = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach ($e in $acc.Values) { if ($e.username) { [void]$users.Add([string]$e.username) } }
+  return [ordered]@{ count = [int]$acc.Count; accounts = [int]$users.Count }
+}
+function Set-PwItem([string]$key, [string]$profDir, [string]$sig, $counts) {
+  # สร้าง dict ใหม่ (ค่าที่ออกจาก function ถูกห่อ PSObject → Serialize เพี้ยน)
+  $script:Pw.Items[$key] = [ordered]@{ count = [int]$counts.count; accounts = [int]$counts.accounts }
+  Initialize-Cache
+  $script:Cache['pw'][$profDir] = [ordered]@{ m = $sig; c = [int]$counts.count; a = [int]$counts.accounts }
+  $script:CacheDirty = $true
+}
+
+# รอบตรวจ: เทียบลายเซ็นไฟล์ทุกโปรไฟล์ (เร็ว · stat อย่างเดียว) → ไม่เปลี่ยนใช้ตัวเลขในแคช · เปลี่ยน → ใส่คิวอ่านทีละตัว
+function Start-PwPass {
+  $script:Pw.Dirty = $false
+  if (-not (Initialize-PwSqlite)) { return }
+  Initialize-Cache
+  $pc = $script:Cache['pw']
+  $script:Pw.Queue.Clear()
+  $seenKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $seenDirs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $all = 0
+  foreach ($bn in @('chrome', 'edge')) {
+    $ls = $null
+    try { $ls = Get-LocalState $bn } catch { }
+    if ($null -eq $ls) { continue }
+    foreach ($e in $ls.Entries) {
+      $dir = [string]$e['dir']
+      if (-not (Test-SafeDirName $dir)) { continue }
+      $key = "$bn|$dir"; $all++
+      $profDir = [IO.Path]::Combine($ls.UserData, $dir)
+      [void]$seenKeys.Add($key); [void]$seenDirs.Add($profDir)
+      $sig = (Get-PwFileSig ([IO.Path]::Combine($profDir, 'Login Data'))) + '|' + (Get-PwFileSig ([IO.Path]::Combine($profDir, 'Login Data For Account')))
+      $c = $pc[$profDir]
+      if ($c -is [Collections.IDictionary] -and [string]$c['m'] -ceq $sig) {
+        $script:Pw.Items[$key] = [ordered]@{ count = [int]$c['c']; accounts = [int]$c['a'] }
+      } elseif ($script:Pw.Failed[$profDir] -ceq $sig) {
+        [void]$script:Pw.Items.Remove($key)
+      } else {
+        $script:Pw.Queue.Enqueue(@($key, $profDir, $sig))
+      }
+    }
+  }
+  foreach ($k in @($script:Pw.Items.Keys)) { if (-not $seenKeys.Contains($k)) { [void]$script:Pw.Items.Remove($k) } }
+  foreach ($d in @($pc.Keys)) { if (-not $seenDirs.Contains($d)) { [void]$pc.Remove($d); $script:CacheDirty = $true } }
+  $script:Pw.PassSw = [Diagnostics.Stopwatch]::StartNew(); $script:Pw.PassN = $script:Pw.Queue.Count; $script:Pw.PassAll = $all; $script:Pw.PassBusyMs = [long]0
+  if ($script:Pw.Queue.Count -eq 0) { Complete-PwPass }
+}
+function Complete-PwPass {
+  $script:Pw.ScannedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  Save-Cache
+  $ms = 0; if ($null -ne $script:Pw.PassSw) { $ms = $script:Pw.PassSw.ElapsedMilliseconds }
+  # log แค่จำนวนโปรไฟล์และเวลา (ไม่มีเว็บ/ชื่อผู้ใช้/จำนวนรหัส)
+  Write-HubLog ("pw scan: $($script:Pw.PassAll) profiles, $($script:Pw.PassN) read, work $($script:Pw.PassBusyMs)ms, wall ${ms}ms")
+  $script:Pw.PassSw = $null
+}
+function Step-PwQueue {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $w = $script:Pw.Queue.Dequeue()
+  try {
+    $acc = Read-PwProfile $w[1]
+    Set-PwItem $w[0] $w[1] $w[2] (Get-PwCounts $acc)
+    $acc.Clear()
+    $script:Pw.Failed.Remove($w[1])
+  } catch {
+    $script:Pw.Failed[$w[1]] = $w[2]
+    # อ่านไม่ได้ (ไฟล์ล็อกแน่น/รูปแบบเปลี่ยน) → ไม่มีตัวเลขของโปรไฟล์นี้ในรอบนี้ · log เฉพาะ key + ข้อความ error
+    [void]$script:Pw.Items.Remove($w[0])
+    Write-HubLog ('pw read failed ' + $w[0] + ': ' + $_.Exception.Message)
+  }
+  $script:Pw.PassBusyMs += $sw.ElapsedMilliseconds
+  if ($script:Pw.Queue.Count -eq 0) { Complete-PwPass }
+}
+# เรียกจาก loop หลักทุกรอบ · คืนเวลารอ (ms) ของรอบถัดไป
+function Invoke-PwIdle {
+  if ($script:Pw.Unavailable) { return 1000 }
+  $busy = $script:PwBusySw.ElapsedMilliseconds
+  if ($script:Pw.Queue.Count -gt 0) {
+    if ($busy -lt 250) { return 100 }
+    try { Step-PwQueue } catch { Write-HubLog ('pw step failed: ' + $_.Exception.Message) }
+    return 5
+  }
+  if ($script:Pw.Dirty) {
+    if ($busy -lt 2000) { return [int][Math]::Min(1000, 2010 - $busy) }
+    try { Start-PwPass } catch { Write-HubLog ('pw pass failed: ' + $_.Exception.Message) }
+    return 5
+  }
+  return 1000
+}
+
+# GET /api/passwords → { items:{ key:{count,accounts} }, scannedAt, pending }
+# GET /api/passwords?key=chrome|Profile 4 → { key, items:[ { site, username, lastUsed, timesUsed, store } ] } เรียงตามเว็บ
+function Get-PasswordsResp($req) {
+  $qm = [regex]::Match([string]$req.Raw, '[?&]key=([^&#]*)')
+  if (-not $qm.Success) {
+    $o = [ordered]@{ items = $script:Pw.Items; scannedAt = [long]$script:Pw.ScannedAt; pending = [bool]($script:Pw.Dirty -or $script:Pw.Queue.Count -gt 0) }
+    if ($script:Pw.Unavailable) { $o.unavailable = $true; $o.pending = $false }
+    return (New-JsonObjResp 200 $o)
+  }
+  $key = $null
+  try { $key = [Uri]::UnescapeDataString($qm.Groups[1].Value.Replace('+', ' ')) } catch { return (New-ErrResp 400 'key ไม่ถูกต้อง') }
+  $bar = $key.IndexOf('|')
+  if ($bar -le 0) { return (New-ErrResp 400 'key ไม่ถูกต้อง') }
+  $bn = $key.Substring(0, $bar); $dir = $key.Substring($bar + 1)
+  if ($bn -cne 'chrome' -and $bn -cne 'edge') { return (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') }
+  if (-not (Test-SafeDirName $dir)) { return (New-ErrResp 400 'dir ไม่ถูกต้อง') }
+  $ls = Get-LocalState $bn
+  if ($null -eq $ls -or -not $ls.Dirs.Contains($dir)) { return (New-ErrResp 400 'ไม่พบโปรไฟล์นี้') }
+  if (-not (Initialize-PwSqlite)) { return (New-ErrResp 503 'อ่านข้อมูลรหัสผ่านไม่ได้บนเครื่องนี้') }
+  $profDir = [IO.Path]::Combine($ls.UserData, $dir)
+  $sig = (Get-PwFileSig ([IO.Path]::Combine($profDir, 'Login Data'))) + '|' + (Get-PwFileSig ([IO.Path]::Combine($profDir, 'Login Data For Account')))
+  try { $acc = Read-PwProfile $profDir } catch { Write-HubLog ('pw read failed ' + $key + ': ' + $_.Exception.Message); return (New-ErrResp 500 'อ่านรายการไม่สำเร็จ ลองใหม่อีกครั้ง') }
+  Set-PwItem $key $profDir $sig (Get-PwCounts $acc)
+  $list = [System.Collections.Generic.List[object]]::new()
+  foreach ($e in $acc.Values) { $list.Add([ordered]@{ site = [string]$e.site; username = [string]$e.username; lastUsed = [long]$e.lastUsed; timesUsed = [long]$e.timesUsed; store = [string]$e.store }) }
+  $acc.Clear()
+  $cmpI = [StringComparer]::OrdinalIgnoreCase
+  $list.Sort([Comparison[object]] { param($x, $y) $r = $cmpI.Compare([string]$x['site'], [string]$y['site']); if ($r -eq 0) { $r = $cmpI.Compare([string]$x['username'], [string]$y['username']) }; $r })
+  return (New-JsonObjResp 200 ([ordered]@{ key = $key; items = $list.ToArray() }))
+}
+
+# =====================================================================
 #  API router
 # =====================================================================
 $script:LastActivity = [Diagnostics.Stopwatch]::StartNew()
@@ -1116,7 +1367,12 @@ function Invoke-Api($req, [string]$path) {
     '/api/profiles' {
       if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
       Initialize-Json
+      $script:Pw.Dirty = $true   # รีโหลด = ตรวจไฟล์รหัสผ่านใหม่ตอนว่าง (§19)
       return (New-JsonResp 200 ('{"profiles":' + (Get-ProfilesJson) + '}'))
+    }
+    '/api/passwords' {
+      if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      return (Get-PasswordsResp $req)
     }
     '/api/ping' {
       if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
@@ -1309,6 +1565,9 @@ function Invoke-Request($req) {
 function Invoke-Safe($req) {
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $script:LastReqSw.Restart(); $script:GcPending = $true
+  # สแกนรหัสผ่าน (§19) รอให้ว่าง — ไม่นับ ping และการถามผล /api/passwords (หน้าเว็บถามซ้ำระหว่างรอ)
+  $rr = [string]$req.Raw
+  if (-not ($rr.StartsWith('/api/passwords') -or $rr.StartsWith('/api/ping'))) { $script:PwBusySw.Restart() }
   try { $resp = Invoke-Request $req }
   catch {
     Write-HubLog ('ERROR ' + $req.Method + ' ' + $_.Exception.Message + ' @' + $_.InvocationInfo.ScriptLineNumber)
@@ -1536,9 +1795,13 @@ try {
   }
 
   # วนหลัก: รอทีละ ≤1 วิ (ไม่กิน CPU ตอนว่าง) แล้วเช็คเงื่อนไขปิด
+  # สแกนรหัสผ่านที่เซฟ (§19) ทำเป็นชิ้นเล็กระหว่างรอบ เฉพาะตอนว่าง → รอบรอสั้นลงเฉพาะตอนมีงานค้าง
+  $waitMs = 1000
   while (-not $script:Quit) {
-    [void](Invoke-Round 1000)
+    [void](Invoke-Round $waitMs)
     Test-ShouldQuit
+    $waitMs = 1000
+    if (-not $script:Quit) { try { $waitMs = Invoke-PwIdle } catch { Write-HubLog ('pw idle failed: ' + $_.Exception.Message); $waitMs = 1000 } }
   }
   # ก่อนออก: ทำ request ที่ส่งมาแล้วให้จบ (เช่น keepalive PUT /api/data ที่มาพร้อม bye) — รอเพิ่มทีละ 200 ms สูงสุด ~2 วิ
   for ($k = 0; $k -lt 10; $k++) { if (-not (Invoke-Round 200)) { break } }

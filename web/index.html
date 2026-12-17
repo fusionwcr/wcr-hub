@@ -79,6 +79,7 @@
       <button data-b="edge" title="Edge"><svg class="bi"><use href="#i-edge"/></svg><span class="lbl">Edge</span> <span class="n" id="n-edge"></span></button>
     </div>
     <button class="toggle" id="starF" title="เฉพาะที่ติดดาว"><span class="st">★</span><span class="n" id="n-star"></span></button>
+    <button class="toggle pwf" id="pwF" title="เฉพาะโปรไฟล์ที่มีรหัสผ่านที่เซฟ" hidden><span class="st">🔑</span><span class="n" id="n-pw"></span></button>
     <div class="combo" id="c-tag"></div>
     <button class="clear" id="clear" hidden title="ล้างตัวกรอง (Esc)"><svg><use href="#i-x"/></svg>ล้าง</button>
     <span class="sp"></span>
@@ -92,12 +93,13 @@
 
   <div class="tbl" id="tbl">
     <table>
-      <colgroup><col style="width:42px"><col style="width:34%"><col style="width:25%"><col><col style="width:110px"><col style="width:96px"></colgroup>
+      <colgroup><col style="width:42px"><col style="width:31%"><col style="width:23%"><col><col style="width:104px"><col style="width:104px"><col style="width:96px"></colgroup>
       <thead><tr>
         <th></th>
         <th class="s" data-k="name">โปรไฟล์ <span class="ar"></span></th>
         <th class="s" data-k="email">อีเมล <span class="ar"></span></th>
         <th class="s" data-k="tag">แท็ก <span class="ar"></span></th>
+        <th class="s pwh" data-k="pw" title="รหัสผ่านที่เซฟในโปรไฟล์นี้ · คลิกเพื่อเรียงมาก→น้อย"><span class="ki">🔑</span><span class="t">รหัสที่เซฟ</span><span class="ar"></span></th>
         <th class="s" data-k="last">ใช้ล่าสุด <span class="ar"></span></th>
         <th class="r">แก้ / เปิด</th></tr></thead>
       <tbody id="rows"></tbody>
