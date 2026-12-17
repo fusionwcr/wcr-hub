@@ -9,6 +9,7 @@
 .PARAMETER NoAutostart  ไม่ตั้งค่าเปิดพร้อม Windows (HKCU Run)
 .PARAMETER NoStart      ติดตั้งเสร็จไม่สั่งเปิดโปรแกรมเบื้องหลัง
 .PARAMETER RunName      ชื่อค่าใน HKCU Run (ค่าเริ่ม 'WCR Hub') — ไว้เทส
+.PARAMETER NoPasswordPolicy  ไม่ถามเรื่องปิดการบันทึกรหัสผ่านในเบราว์เซอร์ (ค่าเริ่ม = ถามด้วยหน้าต่างเด้ง ถ้ายังไม่ได้ปิด)
 .PARAMETER OldDataFile  ไฟล์ profiles.json ของสารบัญตัวเก่า (ค่าเริ่ม %LOCALAPPDATA%\chrome-hub\profiles.json)
 #>
 [CmdletBinding()]
@@ -22,6 +23,7 @@ param(
     [string]$OldDataFile,
     [switch]$NoAutostart,
     [switch]$NoStart,
+    [switch]$NoPasswordPolicy,
     [string]$RunName = 'WCR Hub'
 )
 $ErrorActionPreference = 'Stop'
@@ -226,10 +228,36 @@ try {
         } else { Write-Warn 'ไม่มี host\WcrHub.ps1 — ไม่เปิดโปรแกรม' }
     }
 
+    # นโยบายบริษัท: ห้ามบันทึกรหัสผ่านในเบราว์เซอร์ → ถามด้วยหน้าต่างเด้ง (ต้องใช้สิทธิ์ Admin · ข้ามถ้าปิดไว้แล้ว)
+    $pwPolicy = '(ไม่ได้ถาม)'
+    if (-not $NoPasswordPolicy -and -not $ShortcutDir) {
+        $pwOff = $true
+        foreach ($b in 'Google\Chrome','Microsoft\Edge') {
+            $set = $false
+            foreach ($h in 'HKCU:\Software\Policies','HKLM:\SOFTWARE\Policies') { $v = (Get-ItemProperty -Path "$h\$b" -Name PasswordManagerEnabled -ErrorAction SilentlyContinue).PasswordManagerEnabled; if ($v -eq 0) { $set = $true } }
+            if (-not $set) { $pwOff = $false }
+        }
+        if ($pwOff) { $pwPolicy = 'ปิดไว้แล้ว' }
+        else {
+            Add-Type -AssemblyName System.Windows.Forms
+            $msg = "นโยบายบริษัท: ห้ามบันทึกรหัสผ่านไว้ในเบราว์เซอร์ Chrome / Edge`r`n`r`nปิดการบันทึกรหัสผ่านในเครื่องนี้เลยไหม?`r`n• รหัสที่เคยเซฟไว้ยังอยู่ (แค่จะไม่ถามเซฟอันใหม่)`r`n• Windows จะขอสิทธิ์ Admin — ถ้าไม่มีสิทธิ์ ให้ IT กดอนุญาต"
+            $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'WCR Hub · นโยบายรหัสผ่าน', 'YesNo', 'Information')
+            if ($ans -eq 'Yes') {
+                $ps = Join-Path $PSScriptRoot 'password-save.ps1'
+                try {
+                    Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$ps`""
+                    $ok = (Get-ItemProperty -Path 'HKCU:\Software\Policies\Google\Chrome' -Name PasswordManagerEnabled -ErrorAction SilentlyContinue).PasswordManagerEnabled -eq 0
+                    $pwPolicy = if ($ok) { 'ปิดการบันทึกรหัสผ่านแล้ว (เปิดเบราว์เซอร์ใหม่ถึงมีผล)' } else { 'ยังไม่สำเร็จ — ให้ IT รัน install\ปิดการเซฟรหัสผ่าน.cmd' }
+                } catch { $pwPolicy = 'ไม่ได้รับสิทธิ์ Admin — ให้ IT รัน install\ปิดการเซฟรหัสผ่าน.cmd'; Write-Warn $pwPolicy }
+            } else { $pwPolicy = 'ผู้ใช้เลือกไม่ปิด' }
+        }
+    }
+
     Write-Host ''
     Write-Host 'สรุป'
     Write-Host "  เปิดพร้อม Windows: $autostart · $started"
     Write-Host "  ติดตั้งที่      : $InstallRoot"
+    Write-Host "  รหัสผ่านในเบราว์เซอร์: $pwPolicy"
     Write-Host "  ย้ายข้อมูลเก่า  : $migrated โปรไฟล์"
     if ($made.Count) { foreach ($l in $made) { Write-Host "  ช็อตคัท        : $l" } } else { Write-Host '  ช็อตคัท        : (ไม่ได้สร้าง)' }
     exit 0

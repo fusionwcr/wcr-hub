@@ -9,7 +9,8 @@
 ## ติดตั้ง (พนักงานทั่วไป)
 1. ดาวน์โหลด https://github.com/fusionwcr/wcr-hub/archive/refs/heads/main.zip แล้วแตกไฟล์ (หรือกดปุ่มเขียว Code → Download ZIP)
 2. ดับเบิลคลิก `install\ติดตั้ง WCR Hub.cmd` (หรือรัน `powershell -ExecutionPolicy Bypass -File install\install.ps1`)
-3. เสร็จแล้วมีไอคอนที่ถาดมุมขวาล่าง + ช็อตคัท "WCR Hub" ใน Start Menu/Desktop
+3. ตัวติดตั้งจะถามเรื่องนโยบายบริษัท (ห้ามบันทึกรหัสผ่านในเบราว์เซอร์) → กด Yes แล้วยอมรับสิทธิ์ Admin · ไม่มีสิทธิ์ให้ IT รัน `install\ปิดการเซฟรหัสผ่าน.cmd`
+4. เสร็จแล้วมีไอคอนที่ถาดมุมขวาล่าง + ช็อตคัท "WCR Hub" ใน Start Menu/Desktop
 - อัปเดต = ติดตั้งทับ (ข้อมูลแท็ก/ดาว/กลุ่ม/ธีม ไม่หาย) · ถอน = `install.ps1 -Uninstall`
 - ไม่ต้องใช้สิทธิ์ Admin · ไม่ต้องติดตั้งโปรแกรมเพิ่ม (ใช้ PowerShell + WebView2 ที่มีใน Windows 11)
 
