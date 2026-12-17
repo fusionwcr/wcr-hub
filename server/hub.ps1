@@ -772,8 +772,10 @@ function Invoke-NewProfile($req) {
 #  Chrome/Edge ถือ Local State ไว้ในหน่วยความจำแล้วเขียนทับตอนรัน → แก้ตอนรัน = ถูกเขียนทับ/พัง
 # =====================================================================
 $script:TrashDir = [IO.Path]::Combine($DataRoot, 'trash')
-$script:TrashIdRx = '^(chrome|edge)-[A-Za-z0-9_.-]{1,80}-\d{8}-\d{6}(-\d{1,3})?\z'
+$script:TrashIdRx = '^(pw-)?(chrome|edge)-[A-Za-z0-9_.-]{1,80}-\d{8}-\d{6}(-\d{1,3})?\z'   # pw- = สำรองไฟล์รหัสที่เซฟ (ข้อ 20)
 $script:TrashDays = 30
+$script:PwTrashDays = 7     # สำรองรหัสที่เซฟ (มีรหัสที่เข้ารหัสอยู่ข้างใน) → เก็บสั้นกว่า
+function Get-TrashDays($m, [string]$tid) { if ($tid.StartsWith('pw-') -or ($m -is [Collections.IDictionary] -and [string]$m['kind'] -ceq 'pw')) { return $script:PwTrashDays }; return $script:TrashDays }
 $script:ProcName = @{ chrome = 'chrome'; edge = 'msedge' }
 $script:MgmtLoaded = $false
 
@@ -994,6 +996,7 @@ function Invoke-RestoreProfile($req) {
   $tm = Read-TrashMeta $j.Obj['trashId']
   if ($null -eq $tm) { return (New-ErrResp 404 'ไม่พบรายการในถังขยะ') }
   $m = $tm.M
+  if ([string]$m['kind'] -ceq 'pw') { return (Invoke-RestorePasswords $tm) }   # รายการรหัสที่เซฟ (ข้อ 20)
   $bn = [string]$m['browser']; $dir = [string]$m['dir']; $key = "$bn|$dir"
   if (($bn -cne 'chrome' -and $bn -cne 'edge') -or -not (Test-SafeDirName $dir) -or -not ($m['infoCache'] -is [Collections.IDictionary])) { return (New-ErrResp 400 'ข้อมูลในถังขยะเสีย') }
   $ud = [string]$script:Browsers[$bn].UserData
@@ -1050,24 +1053,29 @@ function Get-TrashJson {
       $tm = Read-TrashMeta ([IO.Path]::GetFileName($d))
       if ($null -eq $tm) { continue }
       $m = $tm.M; $da = [long]0; try { $da = [long]$m['deletedAt'] } catch { }
-      $items.Add([ordered]@{ trashId = [IO.Path]::GetFileName($d); browser = [string]$m['browser']; dir = [string]$m['dir']; key = [string]$m['key']; name = [string]$m['name']; deletedAt = $da; expiresAt = [long]($da + [long]$script:TrashDays * 86400000) })
+      $tid = [IO.Path]::GetFileName($d); $days = Get-TrashDays $m $tid
+      $it = [ordered]@{ trashId = $tid; type = 'profile'; browser = [string]$m['browser']; dir = [string]$m['dir']; key = [string]$m['key']; name = [string]$m['name']; deletedAt = $da; expiresAt = [long]($da + [long]$days * 86400000) }
+      if ([string]$m['kind'] -ceq 'pw') { $it.type = 'pw'; $n = 0; try { $n = [int]$m['count'] } catch { }; $it.count = $n; $it.all = [bool]$m['all'] }
+      $items.Add($it)
     }
   }
   $items.Sort([Comparison[object]] { param($x, $y) ([long]$y['deletedAt']).CompareTo([long]$x['deletedAt']) })
   return (ConvertTo-HubJson ([ordered]@{ items = $items.ToArray() }))
 }
 
-# ล้างถังขยะเก่ากว่า 30 วัน — เรียกครั้งเดียวตอน server ว่าง (ไม่อยู่ในเส้นทางเปิดโปรแกรม)
+# ล้างถังขยะหมดอายุ (โปรไฟล์ 30 วัน · สำรองรหัสที่เซฟ 7 วัน) — เรียกครั้งเดียวตอน server ว่าง (ไม่อยู่ในเส้นทางเปิดโปรแกรม)
 $script:TrashSweepDone = $false
 function Clear-OldTrash {
   $script:TrashSweepDone = $true
   if (-not [IO.Directory]::Exists($script:TrashDir)) { return }
-  $cut = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$script:TrashDays * 86400000
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   foreach ($d in [IO.Directory]::GetDirectories($script:TrashDir)) {
     $tid = [IO.Path]::GetFileName($d)
     if (-not [regex]::IsMatch($tid, $script:TrashIdRx)) { continue }   # ไม่ใช่ของ hub → ไม่แตะ
     $da = $null
     $tm = Read-TrashMeta $tid
+    $mm = $null; if ($null -ne $tm) { $mm = $tm.M }
+    $cut = $now - [long](Get-TrashDays $mm $tid) * 86400000   # โปรไฟล์ 30 วัน · รหัสที่เซฟ 7 วัน
     if ($null -ne $tm) { try { $da = [long]$tm.M['deletedAt'] } catch { } }
     if ($null -eq $da) { $da = ([DateTimeOffset]([IO.Directory]::GetCreationTimeUtc($d))).ToUnixTimeMilliseconds() }
     if ($da -ge $cut) { continue }
@@ -1080,7 +1088,7 @@ function Clear-OldTrash {
 #  รหัสผ่านที่เซฟในโปรไฟล์ (DESIGN §19) — ให้เจ้าของเห็นว่าโปรไฟล์ไหนเซฟรหัสไว้ กี่อัน บัญชีอะไร
 #  ความเป็นส่วนตัว (ห้ามหย่อน):
 #  - SELECT เฉพาะ origin_url, signon_realm, username_value, date_last_used, times_used
-#  - คอลัมน์ password_value ไม่เคยถูกอ่าน ไม่อยู่ใน SELECT ใดๆ · ไม่มีโค้ดถอดรหัสใดๆ
+#  - คอลัมน์ password_value ไม่เคยถูกอ่านเข้าโค้ดของ hub ไม่อยู่ใน SELECT ใดๆ · ไม่มีโค้ดถอดรหัสใดๆ (กู้คืนแบบรวม §20 = SQLite คัดลอกทั้งแถวจากไฟล์สำรองเองภายใน)
 #  - เว็บ/ชื่อผู้ใช้ อยู่ในหน่วยความจำชั่วคราวตอนตอบ ?key= เท่านั้น — ไม่ลง hub.log ไม่ลง cache.json/profiles.json
 #  - browser ถือไฟล์ไว้ → คัดลอกไป data\tmp\ (FileShare.ReadWrite) → อ่านสำเนาแบบ read-only → ลบสำเนาทันที (finally)
 #  SQLite: C:\Windows\System32\winsqlite3.dll (มากับ Windows) ผ่าน P/Invoke สั้นๆ (§16b) · คอมไพล์ครั้งแรก ~0.4 วิ นอกเส้นทางเปิดโปรแกรม
@@ -1088,7 +1096,10 @@ function Clear-OldTrash {
 #  สแกนเฉพาะโปรไฟล์ที่ไฟล์เปลี่ยน (เวลาแก้ไข+ขนาด) · /api/profiles (รีโหลด) = ตรวจใหม่
 # =====================================================================
 $script:PwTmpDir = [IO.Path]::Combine($DataRoot, 'tmp')
-$script:PwSql = 'SELECT origin_url, signon_realm, username_value, date_last_used, times_used FROM logins WHERE blacklisted_by_user = 0'
+$script:PwSqlBase = 'SELECT origin_url, signon_realm, username_value, date_last_used, times_used'
+# คอลัมน์ที่ 6 = แถวนี้ซิงก์ขึ้นบัญชีอยู่ไหม (มี storage_key = id ใน sync_entities_metadata · browser ล้างตารางนี้เองเมื่อไม่ได้ซิงก์)
+$script:PwSql = $script:PwSqlBase + ', id IN (SELECT storage_key FROM sync_entities_metadata) FROM logins WHERE blacklisted_by_user = 0'
+$script:PwSqlOld = $script:PwSqlBase + ', 0 FROM logins WHERE blacklisted_by_user = 0'   # ไฟล์ที่ไม่มีตาราง sync
 $script:PwFiles = @(@('Login Data', 'local'), @('Login Data For Account', 'account'))
 $script:Pw = @{
   Items = $script:DictType::new()          # "chrome|Profile 4" → @{ count; accounts }
@@ -1112,6 +1123,8 @@ function Initialize-PwSqlite {
 [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern long sqlite3_column_int64(IntPtr stmt, int col);
 [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_finalize(IntPtr stmt);
 [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_close_v2(IntPtr db);
+[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern int sqlite3_changes(IntPtr db);
+[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.StdCall)] public static extern IntPtr sqlite3_errmsg16(IntPtr db);
 '@
     }
     # ลบสำเนาที่ค้างจากรอบก่อน (เช่น server ถูกปิดกลางคัน) — แตะเฉพาะไฟล์ชื่อ pw-*.db ของเราเอง
@@ -1163,6 +1176,7 @@ function Read-PwFile([string]$path, [string]$store, $acc) {
     $rc = [WcrHub.Sqlite]::sqlite3_open_v2($script:Utf8.GetBytes($tmp + [char]0), [ref]$db, 1, [IntPtr]::Zero)   # 1 = SQLITE_OPEN_READONLY
     if ($rc -ne 0) { throw "open rc=$rc" }
     $rc = [WcrHub.Sqlite]::sqlite3_prepare16_v2($db, $script:PwSql, -1, [ref]$st, [IntPtr]::Zero)
+    if ($rc -ne 0) { $st = [IntPtr]::Zero; $rc = [WcrHub.Sqlite]::sqlite3_prepare16_v2($db, $script:PwSqlOld, -1, [ref]$st, [IntPtr]::Zero) }
     if ($rc -ne 0) { throw "prepare rc=$rc" }
     $n = 0
     while ($n -lt 200000) {
@@ -1175,16 +1189,18 @@ function Read-PwFile([string]$path, [string]$store, $acc) {
       $user = [string][Runtime.InteropServices.Marshal]::PtrToStringUni([WcrHub.Sqlite]::sqlite3_column_text16($st, 2))
       $lu = [WcrHub.Sqlite]::sqlite3_column_int64($st, 3)
       $tu = [WcrHub.Sqlite]::sqlite3_column_int64($st, 4)
+      $sy = ([WcrHub.Sqlite]::sqlite3_column_int64($st, 5) -ne 0) -or ($store -ceq 'account')
       # date_last_used = ไมโครวินาทีนับจาก 1601-01-01 (เวลาของ Chrome) → ms แบบ Unix
       $luMs = [long]0
       if ($lu -gt 11644473600000000) { $luMs = [long][Math]::Floor($lu / 1000) - 11644473600000 }
       $k = $realm + "`n" + $user
       $e = $acc[$k]
       if ($null -eq $e) {
-        $acc[$k] = @{ site = (Get-PwSite $origin $realm); username = $user; lastUsed = $luMs; timesUsed = [long]$tu; store = $store }
+        $acc[$k] = @{ site = (Get-PwSite $origin $realm); realm = $realm; username = $user; lastUsed = $luMs; timesUsed = [long]$tu; store = $store; sync = $sy }
       } else {
         # รายการเดียวกันอยู่ทั้งในเครื่องและในบัญชี Google/Microsoft → นับครั้งเดียว
         if ($e.store -ne $store) { $e.store = 'both' }
+        if ($sy) { $e.sync = $true }
         if ($luMs -gt $e.lastUsed) { $e.lastUsed = $luMs }
         if ($tu -gt $e.timesUsed) { $e.timesUsed = [long]$tu }
       }
@@ -1295,7 +1311,8 @@ function Invoke-PwIdle {
 }
 
 # GET /api/passwords → { items:{ key:{count,accounts} }, scannedAt, pending }
-# GET /api/passwords?key=chrome|Profile 4 → { key, items:[ { site, username, lastUsed, timesUsed, store } ] } เรียงตามเว็บ
+# GET /api/passwords?key=chrome|Profile 4 → { key, items:[ { site, realm, username, lastUsed, timesUsed, store, sync } ] } เรียงตามเว็บ
+#   realm = signon_realm (ใช้ระบุรายการตอนลบ) · sync = อยู่ในบัญชี Google/Microsoft (ไฟล์ For Account หรือแถวที่ซิงก์อยู่)
 function Get-PasswordsResp($req) {
   $qm = [regex]::Match([string]$req.Raw, '[?&]key=([^&#]*)')
   if (-not $qm.Success) {
@@ -1318,11 +1335,303 @@ function Get-PasswordsResp($req) {
   try { $acc = Read-PwProfile $profDir } catch { Write-HubLog ('pw read failed ' + $key + ': ' + $_.Exception.Message); return (New-ErrResp 500 'อ่านรายการไม่สำเร็จ ลองใหม่อีกครั้ง') }
   Set-PwItem $key $profDir $sig (Get-PwCounts $acc)
   $list = [System.Collections.Generic.List[object]]::new()
-  foreach ($e in $acc.Values) { $list.Add([ordered]@{ site = [string]$e.site; username = [string]$e.username; lastUsed = [long]$e.lastUsed; timesUsed = [long]$e.timesUsed; store = [string]$e.store }) }
+  foreach ($e in $acc.Values) { $list.Add([ordered]@{ site = [string]$e.site; realm = [string]$e.realm; username = [string]$e.username; lastUsed = [long]$e.lastUsed; timesUsed = [long]$e.timesUsed; store = [string]$e.store; sync = [bool]$e.sync }) }
   $acc.Clear()
   $cmpI = [StringComparer]::OrdinalIgnoreCase
   $list.Sort([Comparison[object]] { param($x, $y) $r = $cmpI.Compare([string]$x['site'], [string]$y['site']); if ($r -eq 0) { $r = $cmpI.Compare([string]$x['username'], [string]$y['username']) }; $r })
   return (New-JsonObjResp 200 ([ordered]@{ key = $key; items = $list.ToArray() }))
+}
+
+# =====================================================================
+#  ลบรหัสที่เซฟ + เลิกทำ (DESIGN §20) — ทำได้เฉพาะตอน browser นั้น "ปิดสนิท" (กติกาเดียวกับลบโปรไฟล์ §18)
+#  - ระบุแถวด้วย signon_realm + username_value (SELECT id, signon_realm, username_value เท่านั้น) · ไม่อ่านคอลัมน์รหัสผ่านเลย
+#  - ลบแถวที่อ้างถึง id เดียวกัน: password_notes / insecure_credentials (parent_id) · logins_edge_extended (id, Edge)
+#    sync_entities_metadata (storage_key = id) · breached (Edge: url+username ที่ไม่เหลือ login ใช้ชื่อนั้นแล้ว)
+#  - ไม่แตะแถว "ไม่ต้องเซฟเว็บนี้" (blacklisted_by_user = 1) · ทำใน transaction · secure_delete · integrity_check ต้อง ok
+#  - ก่อนเขียน: คัดลอกไฟล์ (+ -journal/-wal/-shm) ไป trash\pw-<browser>-<dir>-<เวลา>\ เก็บ 7 วัน
+#  - log แค่ key + จำนวน (ไม่มีเว็บ/ชื่อผู้ใช้)
+# =====================================================================
+$script:PwSide = @('', '-journal', '-wal', '-shm')
+
+function Open-PwDb([string]$path, [int]$flags) {
+  $db = [IntPtr]::Zero
+  $rc = [WcrHub.Sqlite]::sqlite3_open_v2($script:Utf8.GetBytes($path + [char]0), [ref]$db, $flags, [IntPtr]::Zero)
+  if ($rc -ne 0) { if ($db -ne [IntPtr]::Zero) { [void][WcrHub.Sqlite]::sqlite3_close_v2($db) }; throw "open rc=$rc" }
+  return $db
+}
+function Get-PwErr($db) { try { return [string][Runtime.InteropServices.Marshal]::PtrToStringUni([WcrHub.Sqlite]::sqlite3_errmsg16($db)) } catch { return '' } }
+# รันคำสั่งที่ไม่คืนแถว → จำนวนแถวที่เปลี่ยน
+function Invoke-PwExec($db, [string]$sql) {
+  $st = [IntPtr]::Zero
+  $rc = [WcrHub.Sqlite]::sqlite3_prepare16_v2($db, $sql, -1, [ref]$st, [IntPtr]::Zero)
+  if ($rc -ne 0) { throw ("sql rc=$rc " + (Get-PwErr $db)) }
+  try {
+    do { $rc = [WcrHub.Sqlite]::sqlite3_step($st) } while ($rc -eq 100)
+    if ($rc -ne 101) { throw ("sql step rc=$rc " + (Get-PwErr $db)) }
+  } finally { [void][WcrHub.Sqlite]::sqlite3_finalize($st) }
+  return [int][WcrHub.Sqlite]::sqlite3_changes($db)
+}
+# คืนแถวเป็น string[] (ข้อความทุกคอลัมน์)
+function Get-PwRows($db, [string]$sql, [int]$ncol) {
+  $out = [System.Collections.Generic.List[object]]::new()
+  $st = [IntPtr]::Zero
+  $rc = [WcrHub.Sqlite]::sqlite3_prepare16_v2($db, $sql, -1, [ref]$st, [IntPtr]::Zero)
+  if ($rc -ne 0) { throw ("sql rc=$rc " + (Get-PwErr $db)) }
+  try {
+    while ($true) {
+      $rc = [WcrHub.Sqlite]::sqlite3_step($st)
+      if ($rc -eq 101) { break }
+      if ($rc -ne 100) { throw ("sql step rc=$rc " + (Get-PwErr $db)) }
+      $r = [string[]]::new($ncol)
+      for ($i = 0; $i -lt $ncol; $i++) { $r[$i] = [string][Runtime.InteropServices.Marshal]::PtrToStringUni([WcrHub.Sqlite]::sqlite3_column_text16($st, $i)) }
+      $out.Add($r)
+    }
+  } finally { [void][WcrHub.Sqlite]::sqlite3_finalize($st) }
+  return , $out
+}
+function ConvertTo-SqlText([string]$s) { return "'" + $s.Replace("'", "''") + "'" }
+function Get-PwTables($db, [string]$schema) {
+  $h = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach ($r in (Get-PwRows $db "SELECT name FROM $schema.sqlite_master WHERE type = 'table'" 1)) { [void]$h.Add($r[0]) }
+  return , $h
+}
+function Test-PwIntegrity($db) {
+  $r = Get-PwRows $db 'PRAGMA integrity_check' 1
+  if ($r.Count -ne 1 -or $r[0][0] -cne 'ok') { throw 'integrity_check ไม่ผ่าน' }
+}
+# id ของแถวที่ตรงเงื่อนไข (all = ทุกแถวที่ไม่ใช่ "ไม่ต้องเซฟ" · ไม่งั้น realm+"\n"+username อยู่ใน $sel)
+function Get-PwTargetIds($db, [bool]$all, $sel) {
+  $ids = [System.Collections.Generic.List[long]]::new()
+  $users = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($r in (Get-PwRows $db 'SELECT id, signon_realm, username_value FROM logins WHERE blacklisted_by_user = 0' 3)) {
+    if ($all -or $sel.Contains($r[1] + "`n" + $r[2])) { $ids.Add([long]$r[0]); [void]$users.Add($r[2]) }
+  }
+  return @{ Ids = $ids; Users = $users }
+}
+# ลบใน 1 ไฟล์ (browser ปิดแล้ว → เปิดไฟล์จริงแบบอ่าน-เขียน) → @{ N; Ids; Synced }
+function Remove-PwRowsInFile([string]$path, [bool]$all, $sel) {
+  $db = Open-PwDb $path 2   # 2 = SQLITE_OPEN_READWRITE (ไม่สร้างไฟล์ใหม่) · มี -journal ค้าง = SQLite ย้อนให้เองตอนเปิด
+  try {
+    [void](Invoke-PwExec $db 'PRAGMA secure_delete = ON')   # เขียนทับข้อมูลที่ลบด้วย 0 (ไม่เหลือในหน้าว่างของไฟล์)
+    [void](Invoke-PwExec $db 'BEGIN IMMEDIATE')
+    try {
+      $t = Get-PwTargetIds $db $all $sel
+      $synced = 0; $n = 0
+      if ($t.Ids.Count -gt 0) {
+        $in = '(' + ($t.Ids -join ',') + ')'   # ตัวเลขจาก SQLite เอง
+        $tabs = Get-PwTables $db 'main'
+        if ($tabs.Contains('password_notes')) { [void](Invoke-PwExec $db "DELETE FROM password_notes WHERE parent_id IN $in") }
+        if ($tabs.Contains('insecure_credentials')) { [void](Invoke-PwExec $db "DELETE FROM insecure_credentials WHERE parent_id IN $in") }
+        if ($tabs.Contains('logins_edge_extended')) { [void](Invoke-PwExec $db "DELETE FROM logins_edge_extended WHERE id IN $in") }
+        if ($tabs.Contains('sync_entities_metadata')) { $synced = Invoke-PwExec $db "DELETE FROM sync_entities_metadata WHERE storage_key IN $in" }
+        $n = Invoke-PwExec $db "DELETE FROM logins WHERE id IN $in"
+        if ($tabs.Contains('breached') -and $t.Users.Count -gt 0) {
+          $ul = ($t.Users | ForEach-Object { ConvertTo-SqlText $_ }) -join ','
+          [void](Invoke-PwExec $db "DELETE FROM breached WHERE username IN ($ul) AND NOT EXISTS (SELECT 1 FROM logins l WHERE l.blacklisted_by_user = 0 AND l.username_value = breached.username)")
+        }
+      }
+      [void](Invoke-PwExec $db 'COMMIT')
+    } catch {
+      try { [void](Invoke-PwExec $db 'ROLLBACK') } catch { }
+      throw
+    }
+    Test-PwIntegrity $db
+    return @{ N = $n; Ids = $t.Ids.ToArray(); Synced = $synced }
+  } finally { [void][WcrHub.Sqlite]::sqlite3_close_v2($db) }
+}
+# นับแบบอ่านอย่างเดียว (ก่อนสร้างสำรอง · ไม่มีอะไรตรง = ไม่ต้องเขียนอะไร)
+function Get-PwMatchCount([string]$path, [bool]$all, $sel) {
+  $db = Open-PwDb $path 1
+  try { return (Get-PwTargetIds $db $all $sel).Ids.Count } finally { [void][WcrHub.Sqlite]::sqlite3_close_v2($db) }
+}
+function Copy-PwFileSet([string]$fromDir, [string]$toDir, [string]$base) {
+  foreach ($sx in $script:PwSide) {
+    $f = [IO.Path]::Combine($fromDir, $base + $sx)
+    if ([IO.File]::Exists($f)) { [IO.File]::Copy($f, [IO.Path]::Combine($toDir, $base + $sx), $true) }
+  }
+}
+# คืนไฟล์จากสำรองแบบไบต์ต่อไบต์ (ลบ -journal/-wal/-shm ปัจจุบันก่อน → ได้สภาพเดียวกับตอนสำรองเป๊ะ)
+function Restore-PwFileSet([string]$bakDir, [string]$profDir, [string]$base) {
+  foreach ($sx in $script:PwSide) {
+    if ($sx -eq '') { continue }
+    $f = [IO.Path]::Combine($profDir, $base + $sx)
+    if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) }
+  }
+  Copy-PwFileSet $bakDir $profDir $base
+}
+function Update-PwCount([string]$key, [string]$profDir) {
+  $sig = (Get-PwFileSig ([IO.Path]::Combine($profDir, 'Login Data'))) + '|' + (Get-PwFileSig ([IO.Path]::Combine($profDir, 'Login Data For Account')))
+  $acc = Read-PwProfile $profDir
+  $c = Get-PwCounts $acc; $acc.Clear()
+  Set-PwItem $key $profDir $sig $c
+  Save-Cache
+  return $c
+}
+
+# POST /api/delete-passwords { browser, dir, all:true } | { browser, dir, items:[ { realm, username } ] }
+#   → { ok, key, deleted, trashId, count, accounts, synced } · browser รันอยู่ = 409 { running:true }
+function Invoke-DeletePasswords($req) {
+  $t = Read-ProfileTarget $req
+  if ($t.Resp) { if ($t.NotFound -and (Test-BrowserRunning $t.Bn)) { return (New-RunningResp $t.Bn) }; return $t.Resp }
+  $bn = $t.Bn; $dir = $t.Dir; $key = "$bn|$dir"; $o = $t.Obj
+  if (-not (Test-SafeDirName $dir)) { return (New-ErrResp 400 'dir ไม่ถูกต้อง') }
+  $all = ($o['all'] -is [bool] -and $o['all'])
+  $sel = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  if (-not $all) {
+    $its = $o['items']
+    if (-not ($its -is [Collections.IList]) -or $its -is [string] -or $its.Count -lt 1 -or $its.Count -gt 500) { return (New-ErrResp 400 'items ต้องเป็น array 1–500 รายการ (หรือส่ง all:true)') }
+    foreach ($x in $its) {
+      if (-not ($x -is [Collections.IDictionary]) -or -not ($x['realm'] -is [string]) -or -not ($x['username'] -is [string]) -or $x['realm'].Length -lt 1 -or $x['realm'].Length -gt 2048 -or $x['username'].Length -gt 2048) { return (New-ErrResp 400 'รายการไม่ถูกต้อง (ต้องมี realm + username)') }
+      [void]$sel.Add($x['realm'] + "`n" + $x['username'])
+    }
+  }
+  if (-not (Initialize-PwSqlite)) { return (New-ErrResp 503 'แก้ข้อมูลรหัสผ่านไม่ได้บนเครื่องนี้') }
+  if (Test-BrowserRunning $bn) { return (New-RunningResp $bn) }
+  $ud = [string]$script:Browsers[$bn].UserData
+  $profDir = [IO.Path]::Combine($ud, $dir)
+  $files = [System.Collections.Generic.List[string]]::new(); $match = 0
+  try {
+    foreach ($pf in $script:PwFiles) {
+      $fp = [IO.Path]::Combine($profDir, $pf[0])
+      if (-not [IO.File]::Exists($fp)) { continue }
+      $mc = Get-PwMatchCount $fp $all $sel
+      if ($mc -gt 0) { $files.Add($pf[0]); $match += $mc }
+    }
+  } catch { Write-HubLog ("delete-passwords read failed $key : " + $_.Exception.Message); return (New-ErrResp 409 'อ่านไฟล์รหัสผ่านไม่ได้ (มีโปรแกรมเปิดอยู่?) — ปิด browser แล้วลองใหม่') }
+  if ($match -eq 0) { return (New-JsonObjResp 200 ([ordered]@{ ok = $true; key = $key; deleted = 0; trashId = $null })) }
+
+  $stamp = [DateTime]::Now.ToString('yyyyMMdd-HHmmss')
+  $safe = [regex]::Replace($dir, '[^A-Za-z0-9_.-]', '_'); if ($safe.Length -gt 60) { $safe = $safe.Substring(0, 60) }
+  $tid = "pw-$bn-$safe-$stamp"; $k = 1
+  while ([IO.Directory]::Exists([IO.Path]::Combine($script:TrashDir, $tid))) { $k++; $tid = "pw-$bn-$safe-$stamp-$k" }
+  $tpath = [IO.Path]::Combine($script:TrashDir, $tid)
+  if ($DryRun) {
+    Write-HubLog ("DRYRUN delete-passwords $key : $match rows → $tid")
+    return (New-JsonObjResp 200 ([ordered]@{ ok = $true; dryRun = $true; key = $key; deleted = [int]$match; trashId = $tid; files = $files.ToArray() }))
+  }
+  $pname = ''
+  $ls = Get-LocalState $bn
+  if ($null -ne $ls) { foreach ($e in $ls.Entries) { if ([string]$e['dir'] -ceq $dir) { $pname = [string]$e['name']; break } } }
+  # 1) สำรองไฟล์ก่อนเขียนครั้งแรก
+  $bak = [IO.Path]::Combine($tpath, 'files')
+  [void][IO.Directory]::CreateDirectory($bak)
+  $meta = [ordered]@{ v = 1; kind = 'pw'; trashId = $tid; browser = $bn; dir = $dir; key = $key; name = $pname; userData = $ud
+    deletedAt = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); all = [bool]$all; count = 0; files = $files.ToArray(); ids = [ordered]@{}; after = [ordered]@{}; done = $false }
+  try {
+    foreach ($f in $files) { Copy-PwFileSet $profDir $bak $f }
+    Write-AtomicText ([IO.Path]::Combine($tpath, 'meta.json')) (ConvertTo-HubJson $meta) $false
+  } catch {
+    Write-HubLog ("delete-passwords backup failed $key : " + $_.Exception.Message)
+    try { [IO.Directory]::Delete($tpath, $true) } catch { }
+    return (New-ErrResp 500 'สำรองไฟล์ไม่สำเร็จ — ยังไม่ได้ลบอะไร')
+  }
+  if (Test-BrowserRunning $bn) { try { [IO.Directory]::Delete($tpath, $true) } catch { }; return (New-RunningResp $bn) }
+  # 2) ลบทีละไฟล์ · พัง = คืนทุกไฟล์จากสำรอง
+  $total = 0; $synced = 0
+  try {
+    foreach ($f in $files) {
+      $r = Remove-PwRowsInFile ([IO.Path]::Combine($profDir, $f)) $all $sel
+      $total += $r.N; $synced += $r.Synced
+      if ($f -ceq 'Login Data For Account') { $synced += $r.N }
+      $meta.ids[$f] = $r.Ids
+      $meta.after[$f] = Get-PwFileSig ([IO.Path]::Combine($profDir, $f))
+    }
+  } catch {
+    Write-HubLog ("delete-passwords failed $key : " + $_.Exception.Message + ' → restore files')
+    foreach ($f in $files) { try { Restore-PwFileSet $bak $profDir $f } catch { Write-HubLog ('RESTORE FAILED: ' + $_.Exception.Message) } }
+    try { [IO.Directory]::Delete($tpath, $true) } catch { }
+    return (New-ErrResp 500 'ลบไม่สำเร็จ — คืนไฟล์เดิมแล้ว ไม่มีอะไรหาย')
+  }
+  $meta.count = [int]$total; $meta.done = $true
+  Write-AtomicText ([IO.Path]::Combine($tpath, 'meta.json')) (ConvertTo-HubJson $meta) $false
+  $c = Update-PwCount $key $profDir
+  Write-HubLog ("delete-passwords $key : $total rows (all=$all) → trash $tid")
+  return (New-JsonObjResp 200 ([ordered]@{ ok = $true; key = $key; deleted = [int]$total; trashId = $tid; count = [int]$c.count; accounts = [int]$c.accounts; synced = ($synced -gt 0) }))
+}
+
+# กู้แบบรวม (ไฟล์ถูกแก้หลังลบ เช่น เปิด browser ไปแล้ว): ใส่แถวที่ลบกลับจากไฟล์สำรอง ไม่ทับของใหม่
+#   INSERT OR IGNORE … SELECT <คอลัมน์ที่มีทั้ง 2 ฝั่ง> — SQLite คัดลอกแถวกันเองภายใน ค่าไม่ผ่านตัวแปรของ hub
+#   ไม่คืน sync_entities_metadata (browser ซิงก์ใหม่ให้เองถ้าโปรไฟล์ซิงก์อยู่) · ไม่คืน breached (Edge ตรวจใหม่เอง)
+function Merge-PwRowsFromBackup([string]$live, [string]$bakFile, $ids) {
+  $db = Open-PwDb $live 2
+  try {
+    [void](Invoke-PwExec $db ('ATTACH DATABASE ' + (ConvertTo-SqlText $bakFile) + ' AS bak'))
+    try {
+      [void](Invoke-PwExec $db 'BEGIN IMMEDIATE')
+      try {
+        $in = '(' + ((@($ids) | ForEach-Object { [long]$_ }) -join ',') + ')'
+        $tm = Get-PwTables $db 'main'; $tb = Get-PwTables $db 'bak'
+        $n = 0
+        foreach ($spec in @(@('logins', "id IN $in"), @('password_notes', "parent_id IN $in"), @('insecure_credentials', "parent_id IN $in"), @('logins_edge_extended', "id IN $in"))) {
+          $tn = $spec[0]
+          if (-not ($tm.Contains($tn) -and $tb.Contains($tn))) { continue }
+          $cm = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+          foreach ($r in (Get-PwRows $db "PRAGMA main.table_info($tn)" 2)) { [void]$cm.Add($r[1]) }
+          $cols = [System.Collections.Generic.List[string]]::new()
+          foreach ($r in (Get-PwRows $db "PRAGMA bak.table_info($tn)" 2)) { if ($cm.Contains($r[1])) { $cols.Add('"' + $r[1].Replace('"', '""') + '"') } }
+          if ($cols.Count -eq 0) { continue }
+          $cl = $cols -join ','
+          $w = $spec[1]
+          if ($tn -cne 'logins') { $w = $w.Replace(' IN ', ' IN (SELECT id FROM main.logins WHERE id IN ') + ')' }
+          $c = Invoke-PwExec $db "INSERT OR IGNORE INTO main.$tn ($cl) SELECT $cl FROM bak.$tn WHERE $w"
+          if ($tn -ceq 'logins') { $n = $c }
+        }
+        [void](Invoke-PwExec $db 'COMMIT')
+      } catch { try { [void](Invoke-PwExec $db 'ROLLBACK') } catch { }; throw }
+    } finally { try { [void](Invoke-PwExec $db 'DETACH DATABASE bak') } catch { } }
+    Test-PwIntegrity $db
+    return $n
+  } finally { [void][WcrHub.Sqlite]::sqlite3_close_v2($db) }
+}
+
+# POST /api/restore-passwords { trashId } (หรือ /api/restore-profile ที่เป็นรายการ pw) → { ok, key, restored, mode:"file"|"merge", count, accounts }
+#   ไฟล์ยังเหมือนตอนลบเสร็จ = คืนไฟล์ทั้งไฟล์ (สภาพเดิมเป๊ะ) · ไฟล์เปลี่ยนไปแล้ว = รวมแถวที่ลบกลับเข้าไป (ของใหม่ไม่หาย)
+function Invoke-RestorePasswords($tm) {
+  $m = $tm.M
+  $bn = [string]$m['browser']; $dir = [string]$m['dir']; $key = "$bn|$dir"
+  if (($bn -cne 'chrome' -and $bn -cne 'edge') -or -not (Test-SafeDirName $dir) -or -not ($m['files'] -is [Collections.IList]) -or -not ($m['done'] -is [bool] -and $m['done'])) { return (New-ErrResp 400 'ข้อมูลในถังขยะเสีย') }
+  $ud = [string]$script:Browsers[$bn].UserData
+  if (-not [string]::Equals([string]$m['userData'], $ud, [StringComparison]::OrdinalIgnoreCase)) { return (New-ErrResp 409 'รายการนี้มาจากที่เก็บข้อมูล browser อื่น กู้คืนที่นี่ไม่ได้') }
+  $ls = Get-LocalState $bn
+  $profDir = [IO.Path]::Combine($ud, $dir)
+  if ($null -eq $ls -or -not $ls.Dirs.Contains($dir) -or -not [IO.Directory]::Exists($profDir)) { return (New-ErrResp 409 'ไม่พบโปรไฟล์นี้แล้ว (ถูกลบ?) — กู้โปรไฟล์คืนก่อน แล้วค่อยกู้รหัส') }
+  if (-not (Initialize-PwSqlite)) { return (New-ErrResp 503 'แก้ข้อมูลรหัสผ่านไม่ได้บนเครื่องนี้') }
+  if (Test-BrowserRunning $bn) { return (New-RunningResp $bn) }
+  $bak = [IO.Path]::Combine($tm.Path, 'files')
+  $files = @(); foreach ($f in $m['files']) { if ($f -ceq 'Login Data' -or $f -ceq 'Login Data For Account') { $files += [string]$f } }
+  foreach ($f in $files) { if (-not [IO.File]::Exists([IO.Path]::Combine($bak, $f))) { return (New-ErrResp 400 'ไฟล์สำรองหาย กู้คืนไม่ได้') } }
+  $same = $true
+  foreach ($f in $files) { if ((Get-PwFileSig ([IO.Path]::Combine($profDir, $f))) -cne [string]$m['after'][$f]) { $same = $false } }
+  if ($DryRun) { return (New-JsonObjResp 200 ([ordered]@{ ok = $true; dryRun = $true; key = $key; mode = $(if ($same) { 'file' } else { 'merge' }) })) }
+  $restored = 0; $mode = 'merge'
+  if ($same) {
+    # ไม่มีใครแตะไฟล์หลังลบ → คืนทั้งไฟล์ (รวม sync metadata เดิม = สภาพก่อนลบเป๊ะ)
+    $mode = 'file'
+    $hold = [IO.Path]::Combine($tm.Path, 'undo-hold')
+    [void][IO.Directory]::CreateDirectory($hold)
+    foreach ($f in $files) { Copy-PwFileSet $profDir $hold $f }
+    try { foreach ($f in $files) { Restore-PwFileSet $bak $profDir $f } }
+    catch {
+      Write-HubLog ("restore-passwords file failed $key : " + $_.Exception.Message)
+      foreach ($f in $files) { try { Restore-PwFileSet $hold $profDir $f } catch { } }
+      try { [IO.Directory]::Delete($hold, $true) } catch { }
+      return (New-ErrResp 500 'กู้คืนไม่สำเร็จ — ไฟล์ยังเป็นแบบหลังลบ')
+    }
+    $restored = [int]$m['count']
+  } else {
+    foreach ($f in $files) {
+      $ids = $m['ids'][$f]
+      if (-not ($ids -is [Collections.IList]) -or $ids.Count -eq 0) { continue }
+      $live = [IO.Path]::Combine($profDir, $f)
+      if (-not [IO.File]::Exists($live)) { Copy-PwFileSet $bak $profDir $f; $restored += $ids.Count; continue }   # ไฟล์หายไป (browser สร้างใหม่ไม่ทัน) → คืนทั้งไฟล์
+      try { $restored += (Merge-PwRowsFromBackup $live ([IO.Path]::Combine($bak, $f)) $ids) }
+      catch { Write-HubLog ("restore-passwords merge failed $key : " + $_.Exception.Message); return (New-ErrResp 500 'กู้คืนไม่สำเร็จ (รูปแบบไฟล์เปลี่ยน?) — ไฟล์ปัจจุบันไม่ถูกแก้') }
+    }
+  }
+  try { [IO.Directory]::Delete($tm.Path, $true) } catch { Write-HubLog ('trash item delete failed: ' + $_.Exception.Message) }
+  $c = Update-PwCount $key $profDir
+  Write-HubLog ("restore-passwords $key : $restored rows ($mode)")
+  return (New-JsonObjResp 200 ([ordered]@{ ok = $true; key = $key; restored = [int]$restored; mode = $mode; count = [int]$c.count; accounts = [int]$c.accounts }))
 }
 
 # =====================================================================
@@ -1404,6 +1713,19 @@ function Invoke-Api($req, [string]$path) {
     '/api/restore-profile' {
       if ($m -ne 'POST') { return (New-ErrResp 405 'method ไม่รองรับ') }
       return (Invoke-RestoreProfile $req)
+    }
+    '/api/delete-passwords' {
+      if ($m -ne 'POST') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      return (Invoke-DeletePasswords $req)
+    }
+    '/api/restore-passwords' {
+      if ($m -ne 'POST') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      $j = Read-BodyJson $req
+      if (-not $j.Ok) { return (New-ErrResp 400 $j.Err) }
+      if (-not ($j.Obj -is [Collections.IDictionary])) { return (New-ErrResp 400 'ต้องเป็น object') }
+      $tm = Read-TrashMeta $j.Obj['trashId']
+      if ($null -eq $tm -or [string]$tm.M['kind'] -cne 'pw') { return (New-ErrResp 404 'ไม่พบรายการในถังขยะ') }
+      return (Invoke-RestorePasswords $tm)
     }
     '/api/trash' {
       if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }

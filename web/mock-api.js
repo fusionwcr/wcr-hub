@@ -144,14 +144,21 @@
   var PW_SITES = ['www.example.com', 'shop.example.com', 'mail.example.org', 'ads.example.net', 'seller.example.com', 'bank.example.co.th', 'android: com.example.app', 'login.example.io', 'cms.example.org', 'pay.example.com'];
   var PW_N = { 'chrome|Profile 4': 14, 'chrome|Profile 6': 9, 'chrome|Profile 7': 6, 'chrome|Profile 1': 3, 'chrome|Profile 25': 2, 'chrome|Profile 14': 1, 'edge|Default': 4, 'chrome|Profile 17': 2 };
   var pwCalls = 0;
+  // รายการที่ลบไปแล้ว (ข้อ 20): localStorage 'pwgone' = { key: ["realm\nuser", …] }
+  function pwGone() { return lsGet('pwgone', {}); }
   function pwItems(key) {
+    var gone = pwGone()[key] || [];
+    return pwAll(key).filter(function (x) { return gone.indexOf(x.realm + '\n' + x.username) < 0; });
+  }
+  function pwCounts(key) { var it = pwItems(key), us = {}; it.forEach(function (x) { if (x.username) us[x.username] = 1; }); return { count: it.length, accounts: Object.keys(us).length }; }
+  function pwAll(key) {
     var n = PW_N[key] || 0;
     if (!n && N) { var h = 0; for (var i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0; h = Math.abs(h); if (h % 3 === 0) n = 1 + h % 12; }
     var out = [], base = now.getTime();
     for (var j = 0; j < n; j++) {
       var site = PW_SITES[(j * 7 + key.length) % PW_SITES.length];
-      out.push({ site: site, username: j % 5 === 4 ? '' : 'user' + ((j * 3 + key.length) % 6 + 1) + '@example.com',
-        lastUsed: j % 4 === 3 ? 0 : base - (j * 5 + 1) * 86400000 * 0.7, timesUsed: (j * 13) % 40, store: j % 3 === 0 ? 'account' : j % 5 === 1 ? 'both' : 'local' });
+      out.push({ site: site, realm: site.indexOf('android: ') === 0 ? 'android://hash@' + site.slice(9) + '/' : 'https://' + site + '/', username: j % 5 === 4 ? '' : 'user' + ((j * 3 + key.length) % 6 + 1) + '@example.com',
+        lastUsed: j % 4 === 3 ? 0 : base - (j * 5 + 1) * 86400000 * 0.7, timesUsed: (j * 13) % 40, store: j % 3 === 0 ? 'account' : j % 5 === 1 ? 'both' : 'local', sync: j % 3 === 0 || j % 5 === 1 });
     }
     // ไม่ซ้ำ (เว็บ+ชื่อผู้ใช้) แบบ server · เรียงตามเว็บ
     var seen = {}; out = out.filter(function (x) { var k = x.site + '\n' + x.username; if (seen[k]) return false; seen[k] = 1; return true; });
@@ -175,13 +182,42 @@
       if (qs.get('pw') === 'na') return { items: {}, scannedAt: 0, pending: false, unavailable: true };
       if (pwCalls++ === 0) return { items: {}, scannedAt: 0, pending: true };
       var items = {};
-      if (qs.get('pw') !== '0') scan().forEach(function (p) { var it = pwItems(p.key), us = {}; it.forEach(function (x) { if (x.username) us[x.username] = 1; }); items[p.key] = { count: it.length, accounts: Object.keys(us).length }; });
+      if (qs.get('pw') !== '0') scan().forEach(function (p) { items[p.key] = pwCounts(p.key); });
       return { items: items, scannedAt: Date.now(), pending: false };
     }
     if (method === 'GET' && (m = /^\/api\/passwords\?key=([^&]*)$/.exec(path))) {
       var pk = decodeURIComponent(m[1]);
       if (!scan().some(function (p) { return p.key === pk; })) fail(400, 'ไม่พบโปรไฟล์นี้');
       return { key: pk, items: qs.get('pw') === '0' ? [] : pwItems(pk) };
+    }
+    /* ลบ/กู้รหัสที่เซฟ (ข้อ 20) · browser เปิดอยู่ = 409 เหมือนลบโปรไฟล์ */
+    if (method === 'POST' && path === '/api/delete-passwords') {
+      if (!body || (body.browser !== 'chrome' && body.browser !== 'edge')) fail(400, 'browser ไม่ถูกต้อง');
+      var pv = scan().filter(function (p) { return p.browser === body.browser && p.dir === body.dir; })[0];
+      if (!pv) fail(400, 'ไม่พบโปรไฟล์นี้');
+      if (!(body.all === true) && !(Array.isArray(body.items) && body.items.length)) fail(400, 'items ต้องเป็น array 1–500 รายการ (หรือส่ง all:true)');
+      if (RUN[body.browser]) runningFail(body.browser);
+      var want = body.all === true ? null : body.items.map(function (x) { return x.realm + '\n' + x.username; });
+      var hit = pwItems(pv.key).filter(function (x) { return !want || want.indexOf(x.realm + '\n' + x.username) >= 0; });
+      if (!hit.length) return { ok: true, key: pv.key, deleted: 0, trashId: null };
+      var g = pwGone(), ks = hit.map(function (x) { return x.realm + '\n' + x.username; });
+      g[pv.key] = (g[pv.key] || []).concat(ks); lsSet('pwgone', g);
+      var t3 = new Date(), p3 = function (n) { return (n < 10 ? '0' : '') + n; };
+      var ptid = 'pw-' + pv.browser + '-' + pv.dir.replace(/[^A-Za-z0-9_.-]/g, '_') + '-' + t3.getFullYear() + p3(t3.getMonth() + 1) + p3(t3.getDate()) + '-' + p3(t3.getHours()) + p3(t3.getMinutes()) + p3(t3.getSeconds()) + '-' + (t3.getMilliseconds() % 900 + 1);
+      var trp = trash(); trp.unshift({ trashId: ptid, kind: 'pw', browser: pv.browser, dir: pv.dir, key: pv.key, name: pv.name, deletedAt: Date.now(), count: hit.length, all: body.all === true, gone: ks }); lsSet('trash', trp);
+      console.info('[mock] delete-passwords', pv.key, hit.length);
+      var c3 = pwCounts(pv.key);
+      return { ok: true, dryRun: true, key: pv.key, deleted: hit.length, trashId: ptid, count: c3.count, accounts: c3.accounts, synced: hit.some(function (x) { return x.sync; }) };
+    }
+    if (method === 'POST' && (path === '/api/restore-passwords' || (path === '/api/restore-profile' && body && /^pw-/.test(body.trashId || '')))) {
+      var trq = trash(), pit = trq.filter(function (x) { return body && x.trashId === body.trashId && x.kind === 'pw'; })[0];
+      if (!pit) fail(404, 'ไม่พบรายการในถังขยะ');
+      if (RUN[pit.browser]) runningFail(pit.browser);
+      var g2 = pwGone(); g2[pit.key] = (g2[pit.key] || []).filter(function (k) { return pit.gone.indexOf(k) < 0; }); lsSet('pwgone', g2);
+      lsSet('trash', trq.filter(function (x) { return x !== pit; }));
+      var c4 = pwCounts(pit.key);
+      console.info('[mock] restore-passwords', pit.key, pit.count);
+      return { ok: true, dryRun: true, key: pit.key, restored: pit.count, mode: 'file', count: c4.count, accounts: c4.accounts };
     }
     if (method === 'POST' && path === '/api/bye') return { ok: true };
     if (method === 'POST' && path === '/api/open') {
@@ -250,7 +286,11 @@
       return { ok: true, dryRun: true, key: item.key, dir: item.dir };
     }
     if (method === 'GET' && path === '/api/trash') {
-      return { items: trash().map(function (x) { return { trashId: x.trashId, browser: x.browser, dir: x.dir, key: x.key, name: x.name, deletedAt: x.deletedAt, expiresAt: x.deletedAt + 30 * DAY }; }) };
+      return { items: trash().map(function (x) {
+        var pw = x.kind === 'pw', o = { trashId: x.trashId, type: pw ? 'pw' : 'profile', browser: x.browser, dir: x.dir, key: x.key, name: x.name, deletedAt: x.deletedAt, expiresAt: x.deletedAt + (pw ? 7 : 30) * DAY };
+        if (pw) { o.count = x.count; o.all = x.all; }
+        return o;
+      }) };
     }
     if (method === 'PUT' && path === '/api/data') {
       if (!body || typeof body !== 'object') fail(400, 'ข้อมูลไม่ถูกต้อง');

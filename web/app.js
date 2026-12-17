@@ -361,7 +361,7 @@
     var btn = el.firstChild, pop = null;
     var self = {
       el: el, open: false,
-      setLabel: function () { btn.innerHTML = o.label() + (o.noCaret ? '' : CARET); },
+      setLabel: function () { btn.innerHTML = o.label() + (o.noCaret ? '' : CARET); if (o.tip) btn.title = o.tip(); },
       fill: function () {
         var st = pop.querySelector('.opts'), top = st ? st.scrollTop : 0;
         pop.innerHTML = '<div class="opts">' + o.build().map(optHtml).join('') + '</div>' + (o.extra ? o.extra() : '');
@@ -412,9 +412,11 @@
         tagF = v || null; selKey = null; resetScroll = true; renderAll(); return false;
       }
     });
+    // ปุ่มไอคอน ⇅ เล็กๆ (ไม่มีข้อความ) · tooltip บอกที่เรียงอยู่ · จุด accent = ไม่ใช่ค่าเริ่ม (ใช้ล่าสุด)
     sortCombo = Combo($('c-sort'), {
-      title: 'เรียงลำดับ',
-      label: function () { var cur = curSortId(); return icon('sort', 'lic') + '<b>' + esc((SORTS.filter(function (s) { return s[0] === cur; })[0] || ['', 'กำหนดเอง'])[1]) + '</b>'; },
+      noCaret: true,
+      tip: function () { var cur = curSortId(); return 'เรียง: ' + (SORTS.filter(function (s) { return s[0] === cur; })[0] || ['', 'กำหนดเอง'])[1]; },
+      label: function () { return icon('sort', 'lic') + (curSortId() !== 'last' ? '<span class="sdot"></span>' : ''); },
       build: function () {
         var cur = curSortId();
         return [{ h: 'เรียงตาม' }].concat(SORTS.filter(function (s) { return s[0] !== 'pw' || !PWS.unavailable; }).map(function (s) { return { v: s[0], t: s[1], on: cur === s[0] }; }))
@@ -432,7 +434,7 @@
       label: function () { return icon('gear', 'pal'); },
       build: function () {
         var cur = S.settings.theme, curT = themeById(cur);
-        var trashOpt = { raw: '<div class="opt" data-v="__trash">' + icon('trash', 'oic') + '<span class="nm2">ถังขยะโปรไฟล์</span>' +
+        var trashOpt = { raw: '<div class="opt" data-v="__trash">' + icon('trash', 'oic') + '<span class="nm2">ถังขยะ</span>' +
           (trashN ? '<span class="trn">' + trashN + '</span>' : '') + '</div>' };
         if (hub.host && setView === 'main') {
           var ao = S.settings.afterOpen;
@@ -921,7 +923,7 @@
   document.addEventListener('mousedown', function (e) {
     if (!e.target.closest) return;
     if (tagPop && !e.target.closest('.tagpop') && !e.target.closest('td.tg')) closeTagPop();
-    if (pwPop && !e.target.closest('.pwpop') && !e.target.closest('.pwn')) closePwPop();
+    if (pwPop && !e.target.closest('.pwpop') && !e.target.closest('.pwn') && !e.target.closest('#pd-scrim') && !e.target.closest('#toast')) closePwPop();
     if (!$('np').hidden && !e.target.closest('#np') && !e.target.closest('#newprof')) closeNP();
   });
 
@@ -950,8 +952,10 @@
   var pwPop = null;
   var PW_STORE = {
     account: { chrome: 'เก็บในบัญชี Google ของโปรไฟล์นี้', edge: 'เก็บในบัญชี Microsoft ของโปรไฟล์นี้' },
-    both: { chrome: 'เก็บทั้งในเครื่องนี้และในบัญชี Google', edge: 'เก็บทั้งในเครื่องนี้และในบัญชี Microsoft' }
+    both: { chrome: 'เก็บทั้งในเครื่องนี้และในบัญชี Google', edge: 'เก็บทั้งในเครื่องนี้และในบัญชี Microsoft' },
+    sync: { chrome: 'ซิงก์ขึ้นบัญชี Google ของโปรไฟล์นี้', edge: 'ซิงก์ขึ้นบัญชี Microsoft ของโปรไฟล์นี้' }
   };
+  function pwCloud(x) { return x.store === 'account' || x.store === 'both' || x.sync; }
   function closePwPop() { if (pwPop) { pwPop.el.remove(); pwPop = null; } }
   function placePwPop() {
     if (!pwPop) return;
@@ -968,22 +972,32 @@
     el.innerHTML = '<div class="pp-h"><span class="pp-t">🔑 รหัสที่เซฟ</span><span class="pp-n"></span><button class="ic x" data-ppx title="ปิด (Esc)">' + icon('x') + '</button></div>' +
       '<div class="pp-sub">' + esc(p.name) + ' · ' + brName(p) + '</div>' +
       '<input class="pp-q" placeholder="ค้นเว็บ / ชื่อผู้ใช้…" autocomplete="off" spellcheck="false" hidden>' +
-      '<div class="pp-cols"><span>เว็บ</span><span>ชื่อผู้ใช้</span><span></span><span>ใช้ล่าสุด</span></div>' +
+      '<div class="pp-cols"><span>เว็บ</span><span>ชื่อผู้ใช้</span><span></span><span>ใช้ล่าสุด</span><span></span></div>' +
       '<div class="pp-list"><div class="pp-empty">กำลังโหลด…</div></div>' +
-      '<div class="pp-foot">ไม่แสดงรหัสผ่าน · เห็นแค่เว็บและชื่อผู้ใช้</div>';
+      '<div class="pp-foot"><span>ไม่แสดงรหัสผ่าน · เห็นแค่เว็บและชื่อผู้ใช้</span><button class="pp-all" type="button" hidden title="ลบรหัสที่เซฟทั้งหมดของโปรไฟล์นี้ (มีหน้ายืนยัน)">ลบทั้งหมด</button></div>';
     document.body.appendChild(el);
-    var me = pwPop = { el: el, key: p.key, browser: p.browser, rect: td.getBoundingClientRect(), items: null };
+    var me = pwPop = { el: el, key: p.key, p: p, browser: p.browser, rect: td.getBoundingClientRect(), items: null };
     placePwPop();
     var q = el.querySelector('.pp-q');
     q.addEventListener('input', drawPwList);
     q.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.stopPropagation(); closePwPop(); } });
-    el.addEventListener('click', function (e) { if (e.target.closest('[data-ppx]')) closePwPop(); });
+    el.addEventListener('click', function (e) {
+      if (e.target.closest('[data-ppx]')) return closePwPop();
+      var b = e.target.closest('.pp-del');
+      if (b && me.items) { var x = me.items[+b.dataset.i]; if (x) openPwDel(me, [x]); return; }
+      if (e.target.closest('.pp-all') && me.items && me.items.length) openPwDel(me, null);
+    });
+    loadPwPop(me);
+  }
+  // โหลดรายการของ popover (ตอนเปิด + หลังลบ/เลิกทำ)
+  function loadPwPop(me) {
+    var p = me.p, el = me.el, q = el.querySelector('.pp-q');
     hub.api('GET', '/api/passwords?key=' + encodeURIComponent(p.key)).then(function (r) {
       if (pwPop !== me) return;
       var it = (r && Array.isArray(r.items)) ? r.items : [];
       me.items = it.map(function (x) {
         var s = String(x.site || ''), u = String(x.username || '');
-        return { site: s, username: u, lastUsed: +x.lastUsed || 0, timesUsed: +x.timesUsed || 0, store: x.store, hay: (s + ' ' + u).toLowerCase() };
+        return { site: s, realm: String(x.realm || ''), username: u, lastUsed: +x.lastUsed || 0, timesUsed: +x.timesUsed || 0, store: x.store, sync: !!x.sync, hay: (s + ' ' + u).toLowerCase() };
       });
       // ตัวเลขสดจากไฟล์ → อัปเดตช่องในตารางด้วยถ้าเปลี่ยน
       var users = new Set(); me.items.forEach(function (x) { if (x.username) users.add(x.username.toLowerCase()); });
@@ -993,10 +1007,12 @@
         var pp = PK.get(p.key); if (pp) { setPw(pp); pp.html = null; sortedCache = null; renderChrome(); renderRows(); }
       }
       el.querySelector('.pp-n').textContent = fresh.count + ' รายการ · ' + fresh.accounts + ' บัญชี';
+      var wasHidden = q.hidden;
       q.hidden = me.items.length <= 8;
+      el.querySelector('.pp-all').hidden = !me.items.length || !me.items.some(function (x) { return x.realm; });
       drawPwList();
       placePwPop();
-      if (!q.hidden) q.focus();
+      if (!q.hidden && wasHidden && !anyModal()) q.focus();
     }, function (e) {
       if (pwPop !== me) return;
       el.querySelector('.pp-list').innerHTML = '<div class="pp-empty">โหลดไม่สำเร็จ: ' + esc(e.message) + '</div>';
@@ -1009,12 +1025,103 @@
     var list = f ? pwPop.items.filter(function (x) { return x.hay.indexOf(f) >= 0; }) : pwPop.items;
     el.querySelector('.pp-list').innerHTML = list.map(function (x) {
       var same = x.site === last; last = x.site;
-      var st = PW_STORE[x.store];
+      var st = PW_STORE[x.store] || (x.sync ? PW_STORE.sync : null);
       return '<div class="pp-row' + (same ? ' cont' : '') + '"><span class="pp-site" title="' + esc(x.site) + '">' + (same ? '' : esc(x.site)) + '</span>' +
         '<span class="pp-user" title="' + esc(x.username) + '">' + (x.username ? esc(x.username) : '<i>(ไม่มีชื่อผู้ใช้)</i>') + '</span>' +
         '<span class="pp-st"' + (st ? ' title="' + esc(st[bn]) + '">☁' : '>') + '</span>' +
-        '<span class="pp-when"' + (x.timesUsed ? ' title="ใช้ ' + x.timesUsed + ' ครั้ง"' : '') + '>' + fmtWhen(x.lastUsed) + '</span></div>';
+        '<span class="pp-when"' + (x.timesUsed ? ' title="ใช้ ' + x.timesUsed + ' ครั้ง"' : '') + '>' + fmtWhen(x.lastUsed) + '</span>' +
+        (x.realm ? '<button class="pp-del" type="button" data-i="' + pwPop.items.indexOf(x) + '" title="ลบรายการนี้">' + icon('trash') + '</button>' : '<span></span>') + '</div>';
     }).join('') || '<div class="pp-empty">' + (f ? 'ไม่เจอที่ตรงกับคำค้น' : 'ไม่มีรหัสที่เซฟ') + '</div>';
+  }
+
+  /* ================= ลบรหัสที่เซฟ (ข้อ 20) ================= */
+  // กติกาเดียวกับลบโปรไฟล์: browser ต้องปิดสนิท (เช็คสดทุก 2 วิ เฉพาะตอน modal เปิด) · server สำรองไฟล์ไว้ในถังขยะ 7 วัน
+  var pdel = null, pdPoll = 0;
+  function brImport(bn) { return bn === 'edge' ? 'Edge' : 'Chrome'; }
+  function openPwDel(me, items) {
+    var p = me.p, all = !items, list = all ? me.items : items;
+    closeCombos();
+    pdel = { me: me, p: p, items: items, n: list.length, running: null, busy: false };
+    paintAv($('pd-av'), p);
+    $('pd-name').textContent = all ? 'ลบรหัสที่เซฟทั้งหมด ' + list.length + ' รายการ?' : 'ลบรหัสที่เซฟ 1 รายการ?';
+    $('pd-sub').textContent = p.name + ' · ' + brName(p);
+    var it = $('pd-item');
+    it.hidden = all;
+    if (!all) it.innerHTML = '<b>' + esc(items[0].site) + '</b><span>' + (items[0].username ? esc(items[0].username) : '<i>(ไม่มีชื่อผู้ใช้)</i>') + '</span>';
+    $('pd-lpt').innerHTML = '<b>ย้ายเข้า LastPass ก่อนลบ</b> (LastPass → Import → ' + brImport(p.browser) + ') — ลบแล้วรหัสหายจากเบราว์เซอร์นี้';
+    var cloud = list.some(pwCloud);
+    $('pd-cloud').hidden = !cloud;
+    if (cloud) $('pd-cloudt').textContent = p.browser === 'edge'
+      ? 'รหัสที่มี ☁ เก็บในบัญชี Microsoft ด้วย อาจกลับมาหลังซิงก์ และเครื่องอื่นที่ล็อกอินบัญชีนี้ยังมีอยู่ · ลบให้หายจากบัญชี: เปิดโปรไฟล์ → Ctrl+Shift+Del → ช่วงเวลา "ตลอดเวลา" → ติ๊ก รหัสผ่าน'
+      : 'รหัสที่มี ☁ เก็บในบัญชี Google ด้วย อาจกลับมาหลังซิงก์ และเครื่องอื่นที่ล็อกอินบัญชีนี้ยังมีอยู่ · ลบให้หายจากบัญชี: เปิดโปรไฟล์ → Ctrl+Shift+Del → ขั้นสูง → ช่วงเวลา "ตลอดเวลา" → ติ๊ก รหัสผ่าน';
+    $('pd-runt').textContent = RUN_NOTE[p.browser];
+    $('pd-go').textContent = all ? 'ลบทั้งหมด' : 'ลบ';
+    drawPwDel();
+    $('pd-scrim').classList.add('open');
+    pdCheck();
+    clearInterval(pdPoll); pdPoll = setInterval(pdCheck, 2000);
+    setTimeout(function () { $('pd-cancel').focus(); }, 30);
+  }
+  function drawPwDel() {
+    if (!pdel) return;
+    var run = pdel.running === true, bn = brName(pdel.p), st = $('pd-st');
+    $('pd-run').hidden = !run;
+    st.textContent = pdel.busy ? 'กำลังลบ…' : pdel.running === null ? 'กำลังตรวจว่า ' + bn + ' ปิดอยู่ไหม…' : run ? 'รอ ' + bn + ' ปิด…' : '';
+    st.classList.toggle('live', run && !pdel.busy);
+    $('pd-go').disabled = pdel.busy || pdel.running !== false;
+  }
+  function pdCheck() {
+    if (!pdel || pdel.busy) return;
+    var d = pdel;
+    hub.api('GET', '/api/browser-running?browser=' + d.p.browser).then(function (r) {
+      if (pdel !== d || d.busy) return;
+      d.running = !!(r && r.running); drawPwDel();
+    }, function () { if (pdel === d) { d.running = false; drawPwDel(); } });
+  }
+  function closePwDel() {
+    clearInterval(pdPoll); pdPoll = 0; pdel = null; $('pd-scrim').classList.remove('open');
+    if (pwPop) { var q = pwPop.el.querySelector('.pp-q'); if (q && !q.hidden) q.focus(); }
+  }
+  // ตัวเลขใหม่จาก server → ช่องในตาราง + popover (ถ้ายังเปิดโปรไฟล์เดิม) · แล้วให้รอบสแกนตามลายเซ็นไฟล์ยืนยันอีกที
+  function pwChanged(key, r) {
+    if (r && typeof r.count === 'number') {
+      PWS.items[key] = { count: r.count, accounts: +r.accounts || 0 }; PWS.sig = '';
+      var pp = PK.get(key); if (pp) { setPw(pp); pp.html = null; sortedCache = null; renderChrome(); renderRows(); }
+    }
+    if (pwPop && pwPop.key === key) loadPwPop(pwPop);
+    schedulePw(2600);
+  }
+  function doPwDel() {
+    if (!pdel || pdel.busy || $('pd-go').disabled) return;
+    var d = pdel, p = d.p;
+    d.busy = true; drawPwDel();
+    var body = { browser: p.browser, dir: p.dir };
+    if (d.items) body.items = d.items.map(function (x) { return { realm: x.realm, username: x.username }; }); else body.all = true;
+    hub.api('POST', '/api/delete-passwords', body).then(function (r) {
+      closePwDel();
+      pwChanged(p.key, r);
+      var n = (r && r.deleted) || 0, tid = r && r.trashId;
+      if (!n) { toast('ไม่มีรายการให้ลบ (อาจถูกลบไปแล้ว)'); return; }
+      trashN++;
+      toast('ลบรหัสที่เซฟ ' + n + ' รายการแล้ว', false, 10000, tid ? { label: 'เลิกทำ', fn: function () { restorePw(tid, p.key); } } : null);
+    }).catch(function (e) {
+      if (pdel !== d) return;
+      d.busy = false;
+      // 409 "ปิด Chrome/Edge…" = browser เปิดอยู่ (hub.js ไม่ส่ง body ของ error มา → ดูจากข้อความ)
+      if (e.status === 409 && ((e.data && e.data.running) || /^ปิด (Chrome|Edge)/.test(e.message))) { d.running = true; drawPwDel(); return; }
+      drawPwDel(); toast('ลบไม่สำเร็จ: ' + e.message, true, 4000);
+    });
+  }
+  function restorePw(tid, key, onFail) {
+    return hub.api('POST', '/api/restore-passwords', { trashId: tid }).then(function (r) {
+      trashN = Math.max(0, trashN - 1);
+      pwChanged((r && r.key) || key, r);
+      toast('กู้คืนรหัสที่เซฟ ' + ((r && r.restored) || 0) + ' รายการแล้ว');
+      return r;
+    }).catch(function (e) {
+      if (onFail) return onFail(e);
+      toast(e.status === 409 ? e.message + ' · แล้วกู้คืนจาก ⚙ → ถังขยะ' : 'กู้คืนไม่สำเร็จ: ' + e.message, true, 5000);
+    });
   }
 
   /* ================= groups: actions ================= */
@@ -1172,14 +1279,14 @@
     if (k === 'F5' || (ctrl && (k === 'r' || k === 'R'))) { e.preventDefault(); if (!anyModal()) reload(true); return; }
     if (e.target.closest && e.target.closest('.inl,.tagpop,.pwpop')) return;
     if (tagPop && k === 'Escape') { closeTagPop(); return; }
-    if (pwPop && k === 'Escape') { closePwPop(); return; }
+    if (pwPop && k === 'Escape' && !anyModal()) { closePwPop(); return; }
     if (!$('np').hidden && k === 'Escape') { closeNP(); return; }
     if (k === 'Escape' && combos.some(function (c) { return c.open; })) { closeCombos(); return; }
     var m = anyModal();
     if (m) {
       if (k === 'Escape') {
         if (m.id === 'te-scrim') closeThemeEditor(false); else if (m.id === 'tm-scrim') closeTagManager();
-        else if (m.id === 'dl-scrim') closeDelete(); else if (m.id === 'tr-scrim') closeTrash(); else closeModal();
+        else if (m.id === 'dl-scrim') closeDelete(); else if (m.id === 'tr-scrim') closeTrash(); else if (m.id === 'pd-scrim') closePwDel(); else closeModal();
       }
       return;
     }
@@ -1716,9 +1823,9 @@
   function drawTrash(msgFor, msg) {
     var it = trashItems || [], now = Date.now();
     $('tr-list').innerHTML = it.length ? it.map(function (x) {
-      var left = Math.max(0, Math.ceil((+x.expiresAt - now) / 86400000)), bn = x.browser === 'edge' ? 'edge' : 'chrome';
-      return '<div class="tr-row" data-id="' + esc(x.trashId) + '"><svg class="bi"><use href="#i-' + bn + '"/></svg>' +
-        '<div class="tr-t"><div class="tr-n">' + esc(x.name || x.dir) + '</div><div class="sub">' + esc((bn === 'edge' ? 'Edge' : 'Chrome') + ' · ' + x.dir) +
+      var left = Math.max(0, Math.ceil((+x.expiresAt - now) / 86400000)), bn = x.browser === 'edge' ? 'edge' : 'chrome', pw = x.type === 'pw';
+      return '<div class="tr-row' + (pw ? ' pw' : '') + '" data-id="' + esc(x.trashId) + '"><svg class="bi"><use href="#i-' + bn + '"/></svg>' +
+        '<div class="tr-t"><div class="tr-n">' + (pw ? '<span class="tr-k">🔑 รหัสที่เซฟ ' + (+x.count || 0) + ' รายการ</span> · ' : '') + esc(x.name || x.dir) + '</div><div class="sub">' + esc((bn === 'edge' ? 'Edge' : 'Chrome') + ' · ' + x.dir) +
         ' · ลบเมื่อ ' + esc(fmtWhen(+x.deletedAt)) + ' · เหลือ ' + left + ' วัน</div>' +
         (msgFor === x.trashId ? '<div class="tr-msg">' + esc(msg) + '</div>' : '') + '</div>' +
         '<button class="btn sm" data-restore="' + esc(x.trashId) + '">' + icon('undo', 'bi') + 'กู้คืน</button></div>';
@@ -1731,13 +1838,15 @@
     $('dl-cancel').onclick = closeDelete; $('dl-x').onclick = closeDelete;
     $('dl-force').addEventListener('change', drawDelete);
     $('dl-scrim').addEventListener('mousedown', function (e) { if (e.target === $('dl-scrim')) closeDelete(); });
+    $('pd-go').onclick = doPwDel; $('pd-cancel').onclick = closePwDel; $('pd-x').onclick = closePwDel;
+    $('pd-scrim').addEventListener('mousedown', function (e) { if (e.target === $('pd-scrim')) closePwDel(); });
     $('tr-x').onclick = closeTrash; $('tr-done').onclick = closeTrash;
     $('tr-scrim').addEventListener('mousedown', function (e) { if (e.target === $('tr-scrim')) closeTrash(); });
     $('tr-list').addEventListener('click', function (e) {
       var b = e.target.closest('[data-restore]'); if (!b || b.disabled) return;
       var tid = b.dataset.restore, x = (trashItems || []).filter(function (i) { return i.trashId === tid; })[0];
       b.disabled = true;
-      restoreProfile(tid, x ? (x.name || x.dir) : '', function (err) {
+      (x && x.type === 'pw' ? restorePw : function (t, n, f) { return restoreProfile(t, n, f); })(tid, x ? (x.type === 'pw' ? x.key : (x.name || x.dir)) : '', function (err) {
         b.disabled = false;
         drawTrash(tid, err.status === 409 ? err.message : 'กู้คืนไม่สำเร็จ: ' + err.message);
       }).then(function (r) {

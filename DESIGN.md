@@ -85,14 +85,16 @@ Content-Type: html css js json svg png ico woff2 · `Cache-Control: no-cache` ·
 | GET | `/api/browser-running?browser=chrome` | `{ browser, running }` (ข้อ 18) |
 | POST | `/api/delete-profile` | `{ browser, dir, force? }` → `{ ok, key, trashId, trashPath }` · browser รันอยู่ = 409 `{ error, running:true }` (ข้อ 18) |
 | POST | `/api/restore-profile` | `{ trashId }` → `{ ok, key, dir }` (ข้อ 18) |
-| GET | `/api/trash` | `{ items:[{ trashId, browser, dir, key, name, deletedAt, expiresAt }] }` ใหม่สุดก่อน |
+| GET | `/api/trash` | `{ items:[{ trashId, type:"profile"\|"pw", browser, dir, key, name, deletedAt, expiresAt, count? }] }` ใหม่สุดก่อน |
 | PUT | `/api/data` | บันทึก profiles.json ทั้งก้อน (schema ข้อ 7) → `{ ok }` |
 | PUT | `/api/settings` | บันทึก settings.json → `{ ok }` |
 | PUT | `/api/themes/<id>` | บันทึกธีมผู้ใช้ลง `data\themes\<id>.json` (id ห้ามชนธีมติดเครื่อง) |
 | DELETE | `/api/themes/<id>` | ลบธีมผู้ใช้ (ธีมติดเครื่องลบไม่ได้ → 400) |
 | GET/PUT | `/api/store/<appId>` | ข้อมูลของแอป (ไม่มีไฟล์ → `null`) |
 | GET | `/api/passwords` | จำนวนรหัสที่เซฟต่อโปรไฟล์ `{ items:{ "chrome\|Profile 4":{ count, accounts } }, scannedAt, pending, unavailable? }` (ข้อ 19) |
-| GET | `/api/passwords?key=<key>` | รายการ `{ key, items:[{ site, username, lastUsed, timesUsed, store }] }` เรียงตามเว็บ · ไม่มีรหัสผ่าน (ข้อ 19) |
+| GET | `/api/passwords?key=<key>` | รายการ `{ key, items:[{ site, realm, username, lastUsed, timesUsed, store, sync }] }` เรียงตามเว็บ · ไม่มีรหัสผ่าน (ข้อ 19, 20) |
+| POST | `/api/delete-passwords` | `{ browser, dir, items:[{ realm, username }] }` หรือ `{ browser, dir, all:true }` → `{ ok, key, deleted, trashId, count, accounts, synced }` · browser รันอยู่ = 409 (ข้อ 20) |
+| POST | `/api/restore-passwords` | `{ trashId }` (`pw-…`) → `{ ok, key, restored, mode:"file"\|"merge", count, accounts }` (ข้อ 20) |
 | GET | `/api/ping` | `{ ok }` (หน้าเว็บเรียกทุก 30 วิ) |
 | POST | `/api/bye` | ปิด server (รับจาก sendBeacon — **sendBeacon ใส่ header ไม่ได้** → ให้ส่ง token ใน body `t=<token>` แบบ text/plain แทน และ server รับเฉพาะ path นี้แบบนี้) |
 
@@ -311,7 +313,48 @@ Chrome/Edge เก็บชื่อโปรไฟล์ใน Local State ข�
 - กรอง: ปุ่ม `🔑 n` ข้างปุ่ม ★ (แบบเดียวกัน · สี accent ตอนกด) = เฉพาะโปรไฟล์ที่มีรหัสที่เซฟ · ไม่มีโปรไฟล์ไหนเซฟ = ไม่แสดงปุ่ม · "ล้าง" ล้างด้วย
 - มุมมองต้นไม้: แถวโปรไฟล์มีคอลัมน์เดียวกัน · แถวกลุ่มแสดงผลรวมจางๆ (รวมกลุ่มย่อย · ตามตัวกรอง)
 - mock: ข้อมูลสมมติ `example.com` · ครั้งแรกตอบ `pending` · `&pw=0` ไม่มีใครเซฟ · `&pw=na` เครื่องอ่านไม่ได้
-- ขั้นต่อไป (ยังไม่ทำ · รอเจ้าของสั่ง): ลบรายการ / ปิดการเซฟรหัสด้วย policy
+- ลบรายการ → ข้อ 20 · ปิดการเซฟรหัสด้วย policy → ตัวติดตั้ง
+
+## 20. ลบรหัสที่เซฟ + เลิกทำ (2026-12-17)
+เจ้าของ: "รหัสที่เซฟ ใส่ปุ่มลบทีละรหัสตรงนี้ได้หมด หรือลบทั้งหมด แต่มี modal ยืนยันก่อน" (เป้าหมาย: ย้ายไป LastPass แล้วล้างออกจาก browser)
+
+**ผลสำรวจไฟล์ (Chrome 158 / Edge 159 · scratch user-data-dir · schema version 43):**
+- `logins` มี `id INTEGER PRIMARY KEY AUTOINCREMENT` (ไม่ใช้ id ซ้ำ) · ตารางที่อ้าง id: `password_notes.parent_id` · `insecure_credentials.parent_id` (ทั้งคู่ FK ON DELETE CASCADE แต่ไม่พึ่ง — ลบเองทุกตาราง) · `sync_entities_metadata.storage_key` (= id เป็นตัวเลข · ตรงกับซอร์ส Chromium `password_sync_bridge.cc`: storage key = `NumberToString(primary_key)`) · Edge เพิ่ม `logins_edge_extended.id` (= id ของ logins) + `breached(url, username)` (แคชผลตรวจรหัสรั่ว ไม่อ้าง id)
+- `stats` = สถิติการกดปิดหน้าต่างถามเซฟ (ไม่ใช่รหัส) → ไม่แตะ · แถว `blacklisted_by_user = 1` ("ไม่ต้องเซฟเว็บนี้" ไม่มีรหัส) → ไม่แตะ แม้ "ลบทั้งหมด"
+- ไฟล์เป็น rollback journal (`-journal` 0 ไบต์ค้างหลังปิด browser) · โปรไฟล์ที่ไม่ได้ซิงก์: browser **ล้าง** `sync_entities_metadata` เองตอนเปิด → มีแถวในตารางนี้ = แถวนั้นซิงก์อยู่จริง (ใช้ทำ `sync:true`)
+
+**server — `POST /api/delete-passwords`**
+- ตรวจแบบ `/api/open` (browser · dir ตรง info_cache · ชื่อโฟลเดอร์ชั้นเดียว) · `items` 1–500 รายการ `{ realm (1–2048), username (0–2048) }` หรือ `all:true` (bool เท่านั้น) · winsqlite3 ไม่มี = 503
+- **browser ต้องปิดสนิท** (ฟังก์ชันเดียวกับข้อ 18) · เช็คก่อน + เช็คซ้ำหลังสำรองไฟล์ · รันอยู่ = 409 `{ running:true }`
+- ระบุแถวด้วย `SELECT id, signon_realm, username_value FROM logins WHERE blacklisted_by_user = 0` แล้วเทียบ realm+username แบบตรงเป๊ะในหน่วยความจำ (ทั้ง 2 ไฟล์ · รายการเดียวกันใน Login Data + For Account ลบทั้งคู่) · **ไม่มี SELECT คอลัมน์รหัสผ่าน** (grep ยังเจอแค่บรรทัดคอมเมนต์ §19)
+- นับก่อนแบบอ่านอย่างเดียว → ไม่ตรงเลย = `{ deleted:0 }` ไม่สร้างสำรอง
+- **สำรองก่อนเขียนครั้งแรก:** คัดลอกไฟล์ที่จะแก้ (+ `-journal`/`-wal`/`-shm` ถ้ามี) ไป `data\trash\pw-<browser>-<dir>-yyyyMMdd-HHmmss[-n]\files\` + `meta.json` (`kind:"pw"`, จำนวน, id ที่ลบ (ตัวเลข), ลายเซ็นไฟล์หลังลบ — **ไม่มีเว็บ/ชื่อผู้ใช้**)
+- ลบต่อไฟล์: เปิดไฟล์จริงแบบอ่าน-เขียน (`SQLITE_OPEN_READWRITE` · journal ค้าง = SQLite ย้อนให้เอง) → `PRAGMA secure_delete = ON` → `BEGIN IMMEDIATE` → ลบ password_notes / insecure_credentials / logins_edge_extended / sync_entities_metadata ของ id นั้น → ลบ logins → Edge: ลบ `breached` ของชื่อผู้ใช้ที่ลบ เฉพาะที่ไม่เหลือ login ใช้ชื่อนั้นแล้ว → `COMMIT` → `PRAGMA integrity_check` ต้อง = ok · พังตรงไหน = ROLLBACK + คืนทุกไฟล์จากสำรองแบบไบต์ต่อไบต์ → 500 "คืนไฟล์เดิมแล้ว"
+- หลังลบ: อ่านนับใหม่ทันที (อัปเดต cache.json) → ตอบ `count/accounts` · log: `delete-passwords <key> : <n> rows (all=…) → trash <id>` (ไม่มีเว็บ/ชื่อผู้ใช้)
+- P/Invoke เพิ่ม 2 ตัว (`sqlite3_changes`, `sqlite3_errmsg16`) · ไม่มี bind (ค่าจาก UI ไม่เข้า SQL · ใน SQL มีแค่ id ตัวเลข และชื่อผู้ใช้ที่อ่านจากไฟล์เอง quote แบบ `''`)
+
+**เลิกทำ / กู้คืน — `POST /api/restore-passwords { trashId }`** (ปุ่มกู้คืนใน ⚙ → ถังขยะ ใช้ `/api/restore-profile` ก็ได้ server ส่งต่อให้)
+- browser ต้องปิด · โปรไฟล์ต้องยังอยู่ (ถูกลบ = 409 "กู้โปรไฟล์คืนก่อน") · ต้องมาจาก User Data เดียวกัน
+- ไฟล์ยังเหมือนตอนลบเสร็จ (ลายเซ็นตรง) → `mode:"file"` คืนไฟล์ทั้งไฟล์ (สภาพก่อนลบเป๊ะ รวม sync metadata)
+- ไฟล์เปลี่ยนไปแล้ว (เช่น เปิด browser แล้วเซฟรหัสใหม่) → `mode:"merge"`: `ATTACH` ไฟล์สำรอง → `INSERT OR IGNORE … SELECT <คอลัมน์ที่มีทั้ง 2 ฝั่ง>` เฉพาะ id ที่ลบ (logins + notes + insecure + edge_extended) — SQLite คัดลอกแถวกันเองภายใน ค่ารหัสไม่ผ่านตัวแปรของ hub · ของใหม่ไม่หาย · ชนกับรายการที่เซฟใหม่ซ้ำ = ข้าม · ไม่คืน sync metadata (ถ้าซิงก์อยู่ browser จะจับคู่กับของในบัญชีเองด้วย client tag)
+- สำเร็จ = ลบรายการในถังขยะ · ถังขยะของรหัส **เก็บ 7 วัน** (โปรไฟล์ 30 วัน) · ล้างรอบเดียวกับข้อ 18
+
+**ซิงก์ (☁) — สิ่งที่ลบไม่ได้จากเครื่อง**
+- รายการ ☁ = อยู่ใน `Login Data For Account` (บัญชี Google/Microsoft) หรือแถวใน Login Data ที่ซิงก์อยู่ (มี sync metadata)
+- ลบตอน browser ปิด = ลบในเครื่องนี้อย่างเดียว · browser ไม่รู้ว่าถูกลบ → **ไม่ส่ง "ลบ" ขึ้นบัญชี** → สำเนาในบัญชียังอยู่ และ**เครื่องอื่นที่ล็อกอินบัญชีเดียวกันยังมีครบ**
+- จากซอร์ส Chromium: รายการที่ไม่มีทั้งข้อมูลและ metadata ในเครื่อง จะไม่ถูกดึงกลับในรอบซิงก์ปกติ แต่**กลับมา**เมื่อ browser ซิงก์ใหม่ทั้งหมด (ออก-เข้าบัญชีใหม่ · อัปเดตบางเวอร์ชัน · metadata อ่านไม่ได้) → เราลบ metadata ของแถวนั้นด้วยเพื่อไม่ให้ไฟล์มีของค้าง
+- ทดลองกับบัญชีจริงไม่ได้ (scratch ล็อกอินไม่ได้) → ข้างบนมาจากซอร์ส + ผลทดลองว่า browser ล้าง metadata เองเมื่อไม่ซิงก์
+- ลบให้หายจากบัญชีจริง ต้องลบผ่าน browser ตอนล็อกอินอยู่: Chrome = Ctrl+Shift+Del → ขั้นสูง → ช่วงเวลา "ตลอดเวลา" → รหัสผ่าน · Edge = Ctrl+Shift+Del → ตลอดเวลา → รหัสผ่าน (หรือหน้าจัดการรหัสของ browser ลบทีละรายการ) → ลบทุกเครื่องที่ใช้บัญชีนั้น
+
+**UI**
+- popover 🔑: แถวมีปุ่ม 🗑 (โผล่ตอนชี้/โฟกัส · tooltip "ลบรายการนี้") · ท้าย popover ลิงก์แดงเล็ก "ลบทั้งหมด" · ☁ ขึ้นทั้ง store account/both และ `sync:true` (tooltip "ซิงก์ขึ้นบัญชี …")
+- modal ยืนยัน (หน้าตาเดียวกับลบโปรไฟล์ · ไม่ใช้ `confirm()`): หัว = วงกลมโปรไฟล์ + "ลบรหัสที่เซฟ 1 รายการ?" / "ลบรหัสที่เซฟทั้งหมด n รายการ?" · ลบทีละรายการแสดงเว็บ+ชื่อผู้ใช้ · กล่องฟ้า "ย้ายเข้า LastPass ก่อนลบ (LastPass → Import → Chrome/Edge) — ลบแล้วรหัสหายจากเบราว์เซอร์นี้" · "สำรองไว้ในถังขยะ 7 วัน" · มี ☁ ในที่เลือก = กล่องส้มเรื่องซิงก์ (ข้อความ Chrome/Edge ต่างกัน) · browser รันอยู่ = กล่องส้มเดียวกับข้อ 18 + ปุ่ม disabled + เช็คทุก 2 วิ
+- popover อยู่ใต้ modal (ไม่ปิด) · Esc ปิด modal ก่อน · ลบเสร็จ = ตัวเลขในตาราง + popover อัปเดตทันที (จากคำตอบ server) + ถาม `/api/passwords` ซ้ำหลัง 2.6 วิ · toast 10 วิ "ลบรหัสที่เซฟ n รายการแล้ว · [เลิกทำ]"
+- ⚙ → "ถังขยะ" (เดิม "ถังขยะโปรไฟล์") รวม 2 แบบ · แถวรหัส = "🔑 รหัสที่เซฟ n รายการ · <ชื่อโปรไฟล์>" + เหลือกี่วัน + กู้คืน
+- ปุ่มเรียง (แถวตัวกรอง) = ไอคอน ⇅ อย่างเดียว ทรงเดียวกับปุ่มสลับมุมมอง · tooltip "เรียง: <ที่เลือก>" · จุด accent = ไม่ใช่ "ใช้ล่าสุด" · เมนูเหมือนเดิม
+- mock: ลบ/กู้จริงใน localStorage · `?running=chrome` ทดสอบ 409
+
+**ทดสอบแล้ว (scratch · Chrome 158 / Edge 159 · บนเครื่องมี policy PasswordManagerEnabled=0 → เซฟผ่าน browser ไม่ได้ จึงใส่แถวเองด้วยรหัสสมมติที่เข้ารหัส v10 ด้วยกุญแจของ scratch → หน้า password manager ของ browser แสดงจริง):** ลบตอนรัน 409 (ไม่สร้างสำรอง) · ลบ 1 รายการ: แถว+notes+insecure+sync metadata ของ id นั้นหาย อย่างอื่นไม่แตะ · integrity ok · เลิกทำ = ไฟล์ตรงกับก่อนลบทุกไบต์ · ลบทั้งหมด (2 ไฟล์) เหลือแค่แถว "ไม่ต้องเซฟ" · Chrome/Edge เปิดได้ หน้ารหัสผ่านโชว์ 0 → กู้คืน → โชว์ครบ (Chrome 8 · Edge 4) · กู้แบบรวมหลังไฟล์เปลี่ยน: ของใหม่อยู่ ของที่ลบกลับมาพร้อม note · Edge: logins_edge_extended + breached ถูกลบ · ถังขยะ 8 วันถูกล้าง 6 วันอยู่ · token ผิด 403 · body ผิด 400
 
 ## 15. ห้ามทำ (ทุก agent)
 - ห้ามสร้าง/แก้ไฟล์นอกโฟลเดอร์ของตัวเองใน `chrome-hub\` (ยกเว้นโฟลเดอร์ทดสอบใน scratchpad ที่ได้รับ)

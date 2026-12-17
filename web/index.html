@@ -215,11 +215,30 @@ hub.on('theme', vars => …)                 // สีธีมมาเอง�
   </div>
 </div>
 
-<!-- modal: ถังขยะโปรไฟล์ -->
+<!-- modal: ยืนยันลบรหัสที่เซฟ (DESIGN §20) -->
+<div class="scrim" id="pd-scrim">
+  <div class="modal dl" role="alertdialog" aria-modal="true">
+    <div class="m-head">
+      <div class="av" id="pd-av"></div>
+      <div class="m-ttl"><h2 id="pd-name"></h2><div class="sub" id="pd-sub"></div></div>
+      <button class="ic x" id="pd-x" title="ปิด (Esc)"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="m-body dl-body">
+      <div class="pd-item" id="pd-item" hidden></div>
+      <div class="pd-lp"><span class="pd-ki">🔑</span><span id="pd-lpt"></span></div>
+      <p class="dl-txt"><span class="sub">สำรองไว้ใน<b>ถังขยะ 7 วัน</b> เลิกทำ/กู้คืนได้ (ตอนปิด browser อยู่)</span></p>
+      <div class="dl-run" id="pd-cloud" hidden><span class="dl-wi">☁</span><span id="pd-cloudt"></span></div>
+      <div class="dl-run" id="pd-run" hidden><span class="dl-wi"><svg><use href="#i-warn"/></svg></span><span id="pd-runt"></span></div>
+    </div>
+    <div class="m-foot"><span class="dl-st" id="pd-st"></span><button class="btn" id="pd-cancel">ยกเลิก</button><button class="btn danger" id="pd-go">ลบ</button></div>
+  </div>
+</div>
+
+<!-- modal: ถังขยะ (โปรไฟล์ + รหัสที่เซฟ) -->
 <div class="scrim" id="tr-scrim">
   <div class="modal tr" role="dialog" aria-modal="true">
     <div class="m-head">
-      <div class="m-ttl"><h2>ถังขยะโปรไฟล์</h2><div class="sub">เก็บไว้ 30 วันแล้วลบทิ้งเอง · กู้คืนได้ตอนปิด browser นั้นอยู่</div></div>
+      <div class="m-ttl"><h2>ถังขยะ</h2><div class="sub">โปรไฟล์เก็บ 30 วัน · รหัสที่เซฟเก็บ 7 วัน แล้วลบทิ้งเอง · กู้คืนได้ตอนปิด browser นั้นอยู่</div></div>
       <button class="ic x" id="tr-x" title="ปิด (Esc)"><svg><use href="#i-x"/></svg></button>
     </div>
     <div class="m-body tr-body" id="tr-list"></div>
