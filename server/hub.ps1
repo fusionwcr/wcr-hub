@@ -1737,14 +1737,14 @@ try {
   # อุ่นแคชโปรไฟล์ระหว่างที่ Edge กำลังเปิด (Edge ใช้เวลาเปิดนานกว่านี้มาก) — ไม่ทำก่อนสั่งเปิด Edge
   if ($null -ne $script:EdgeProc -or $script:HostMode) {
     # เรียก Get-BootJson ทิ้งหนึ่งรอบ = JIT ตัวอ่าน JSON (~90 ms ครั้งแรก) + compile ทุกฟังก์ชัน + เติมแคช → /api/boot จริงตอบในไม่กี่ ms
-    $pw = [Diagnostics.Stopwatch]::StartNew()
-    try { [void](Get-BootJson); Write-HubLog ("prewarm boot $($pw.ElapsedMilliseconds)ms (profiles $($script:LastScanMs)ms)") } catch { Write-HubLog ('prewarm failed: ' + $_.Exception.Message) }
+    $warmSw = [Diagnostics.Stopwatch]::StartNew()   # ห้ามชื่อ $pw: ชนกับ $script:Pw (ไม่สนตัวพิมพ์) ในโหมด host
+    try { [void](Get-BootJson); Write-HubLog ("prewarm boot $($warmSw.ElapsedMilliseconds)ms (profiles $($script:LastScanMs)ms)") } catch { Write-HubLog ('prewarm failed: ' + $_.Exception.Message) }
     # วิ่งผ่านเส้นทาง request จริง 2 ครั้ง (static + api) ให้ PS compile ไว้ก่อน → request แรกของหน้าเว็บไม่ต้องรอ ~150 ms
     try {
       foreach ($fake in @(@{ Raw = '/'; Token = $null }, @{ Raw = '/api/ping'; Token = $script:Token })) {
         [void](Invoke-Safe @{ Method = 'GET'; Raw = $fake.Raw; Host = $script:AllowedHosts[0]; Origin = $null; Token = $fake.Token; Loopback = $true; Body = $null; TooBig = $false })
       }
-      Write-HubLog ("prewarm total $($pw.ElapsedMilliseconds)ms")
+      Write-HubLog ("prewarm total $($warmSw.ElapsedMilliseconds)ms")
     } catch { Write-HubLog ('prewarm req failed: ' + $_.Exception.Message) }
   }
 
