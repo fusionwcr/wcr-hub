@@ -1,5 +1,7 @@
 # WCR Hub
 
+![ดาวน์โหลด](https://img.shields.io/github/downloads/fusionwcr/wcr-hub/total?label=%E0%B8%94%E0%B8%B2%E0%B8%A7%E0%B8%99%E0%B9%8C%E0%B9%82%E0%B8%AB%E0%B8%A5%E0%B8%94)
+
 ตัวเปิดโปรไฟล์ Chrome / Edge แบบค้นหาได้ — หน้าต่างลอยกลางจอ ซ่อนที่ถาดมุมขวาล่าง เรียกด้วย `Ctrl+Alt+Space`
 
 - รวมโปรไฟล์ Chrome + Edge · ค้นชื่อ/อีเมล/แท็ก · ติดดาว · กลุ่มแบบต้นไม้ (ลากวาง) · เรียงลำดับ
@@ -7,7 +9,7 @@
 - ธีม 6 แบบ + สร้างธีมเอง · แท็บแอป (To-do แบบ Kanban) · ต่อยอดได้ด้วย Claude (`/wcr-hub`)
 
 ## ติดตั้ง (พนักงานทั่วไป)
-1. ดาวน์โหลด https://github.com/fusionwcr/wcr-hub/archive/refs/heads/main.zip แล้วแตกไฟล์ (หรือกดปุ่มเขียว Code → Download ZIP)
+1. ดาวน์โหลด https://github.com/fusionwcr/wcr-hub/releases/latest/download/WCR-Hub.zip (รุ่นล่าสุดเสมอ) แล้วแตกไฟล์
 2. ดับเบิลคลิก `install\ติดตั้ง WCR Hub.cmd` (หรือรัน `powershell -ExecutionPolicy Bypass -File install\install.ps1`)
 3. ตัวติดตั้งจะถามเรื่องนโยบายบริษัท (ห้ามบันทึกรหัสผ่านในเบราว์เซอร์) → กด Yes แล้วยอมรับสิทธิ์ Admin · ไม่มีสิทธิ์ให้ IT รัน `install\ปิดการเซฟรหัสผ่าน.cmd`
 4. เสร็จแล้วมีไอคอนที่ถาดมุมขวาล่าง + ช็อตคัท "WCR Hub" ใน Start Menu/Desktop
