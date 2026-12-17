@@ -220,14 +220,6 @@ try {
     if (-not $NoAutostart) {
         try { Set-ItemProperty -Path $RunKey -Name $RunName -Value ('"' + $conhost + '" ' + (Get-HubCmdArgs) + ' --background'); $autostart = "HKCU Run '$RunName'" } catch { Write-Warn "ตั้งค่า Run ไม่สำเร็จ: $($_.Exception.Message)" }
     }
-    # เปิดเบื้องหลัง
-    $started = 'ไม่ได้เปิด'
-    if (-not $NoStart) {
-        if (Test-Path -LiteralPath (Join-Path $AppDir 'host\WcrHub.ps1')) {
-            Start-Process -FilePath $conhost -ArgumentList ((Get-HubCmdArgs) + ' --background') -WindowStyle Hidden; $started = 'เปิดเบื้องหลังแล้ว'
-        } else { Write-Warn 'ไม่มี host\WcrHub.ps1 — ไม่เปิดโปรแกรม' }
-    }
-
     # นโยบายบริษัท: ห้ามบันทึกรหัสผ่านในเบราว์เซอร์ → ถามด้วยหน้าต่างเด้ง (ต้องใช้สิทธิ์ Admin · ข้ามถ้าปิดไว้แล้ว)
     $pwPolicy = '(ไม่ได้ถาม)'
     if (-not $NoPasswordPolicy -and -not $ShortcutDir) {
@@ -257,9 +249,18 @@ try {
         }
     }
 
+    # เปิดโปรแกรมให้เห็นหน้าต่างเลย (หลังถามนโยบาย จะได้ไม่ซ้อนกัน) · เปิดเครื่องครั้งต่อไปค่อยซ่อนที่ถาด
+    $started = 'ไม่ได้เปิด'
+    if (-not $NoStart) {
+        if (Test-Path -LiteralPath (Join-Path $AppDir 'host\WcrHub.ps1')) {
+            Start-Process -FilePath $conhost -ArgumentList (Get-HubCmdArgs) -WindowStyle Hidden; $started = 'เปิดหน้าต่างแล้ว'
+        } else { Write-Warn 'ไม่มี host\WcrHub.ps1 — ไม่เปิดโปรแกรม' }
+    }
+
     Write-Host ''
     Write-Host 'สรุป'
     Write-Host "  เปิดพร้อม Windows: $autostart · $started"
+    Write-Host "  เรียกหน้าต่าง    : Ctrl+Alt+Space · หรือไอคอน WCR Hub บนเดสก์ท็อป / ถาดมุมขวาล่าง"
     Write-Host "  ติดตั้งที่      : $InstallRoot"
     Write-Host "  รหัสผ่านในเบราว์เซอร์: $pwPolicy"
     Write-Host "  ย้ายข้อมูลเก่า  : $migrated โปรไฟล์"
