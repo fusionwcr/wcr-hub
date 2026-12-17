@@ -1,6 +1,6 @@
 # WCR Hub
 
-![ดาวน์โหลด](https://img.shields.io/github/downloads/fusionwcr/wcr-hub/total?label=%E0%B8%94%E0%B8%B2%E0%B8%A7%E0%B8%99%E0%B9%8C%E0%B9%82%E0%B8%AB%E0%B8%A5%E0%B8%94)
+![ดาวน์โหลด](https://img.shields.io/github/downloads/fusionwcr/wcr-hub/total?label=downloads)
 
 ตัวเปิดโปรไฟล์ Chrome / Edge แบบค้นหาได้ — หน้าต่างลอยกลางจอ ซ่อนที่ถาดมุมขวาล่าง เรียกด้วย `Ctrl+Alt+Space`
 
