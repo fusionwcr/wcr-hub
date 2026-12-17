@@ -7,7 +7,7 @@
 - ธีม 6 แบบ + สร้างธีมเอง · แท็บแอป (To-do แบบ Kanban) · ต่อยอดได้ด้วย Claude (`/wcr-hub`)
 
 ## ติดตั้ง (พนักงานทั่วไป)
-1. ดาวน์โหลดโฟลเดอร์ WCR Hub (ไฟล์ zip ที่ IT แชร์ให้) แล้วแตกไฟล์
+1. ดาวน์โหลด https://github.com/fusionwcr/wcr-hub/archive/refs/heads/main.zip แล้วแตกไฟล์ (หรือกดปุ่มเขียว Code → Download ZIP)
 2. ดับเบิลคลิก `install\ติดตั้ง WCR Hub.cmd` (หรือรัน `powershell -ExecutionPolicy Bypass -File install\install.ps1`)
 3. เสร็จแล้วมีไอคอนที่ถาดมุมขวาล่าง + ช็อตคัท "WCR Hub" ใน Start Menu/Desktop
 - อัปเดต = ติดตั้งทับ (ข้อมูลแท็ก/ดาว/กลุ่ม/ธีม ไม่หาย) · ถอน = `install.ps1 -Uninstall`
@@ -28,4 +28,4 @@
 ข้อมูลของผู้ใช้แต่ละคนอยู่ที่ `%LOCALAPPDATA%\WCR-Hub\data\` (ไม่อยู่ใน repo)
 
 ## ต่อยอด
-ใน Claude Code พิมพ์ `/wcr-hub <อยากได้อะไร>` · แอปใหม่ = โฟลเดอร์ใน `apps\` · ธีมใหม่ = ไฟล์ .json ใน `themes\` · ดูกติกาใน `DESIGN.md`
+ส่งลิงก์ repo นี้ให้ Claude Code อ่าน (มี `CLAUDE.md` บอกวิธีทำงานไว้) หรือพิมพ์ `/wcr-hub <อยากได้อะไร>` · แอปใหม่ = โฟลเดอร์ใน `apps\` · ธีมใหม่ = ไฟล์ .json ใน `themes\` · ดูกติกาใน `DESIGN.md`
