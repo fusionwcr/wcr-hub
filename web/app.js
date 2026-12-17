@@ -811,9 +811,12 @@
     reloading = true; lastReload = Date.now();
     var btn = $('reload'), t0 = Date.now();
     if (manual) btn.classList.add('spin');
-    hub.api('GET', '/api/profiles').then(function (r) {
+    // ?user=1 = ผู้ใช้กด 🔄/F5 → server ค้นบอทใหม่เบื้องหลัง (§21 · ไม่ถี่กว่านาทีละครั้ง) → ถามผลอีกครั้งเดียวหลัง 7 วิ
+    if (manual) setTimeout(checkBotNotice, 7000);
+    hub.api('GET', '/api/profiles' + (manual ? '?user=1' : '')).then(function (r) {
+      if (r && r.botNotice) takeBotNotice(r.botNotice, false);
       var raw = normRaw(r && r.profiles), sig = JSON.stringify(raw);
-      if (sig === rawSig) { if (manual) toast('รีโหลดแล้ว · ไม่มีโปรไฟล์ใหม่'); return; }
+      if (sig === rawSig) { if (!showBotToast() && manual) toast('รีโหลดแล้ว · ไม่มีโปรไฟล์ใหม่'); return; }
       var old = new Set(P.map(function (p) { return p.key; }));
       rawSig = sig; rebuildAll(raw); refreshModal();
       var fresh = P.filter(function (p) { return !old.has(p.key); }).map(function (p) { return p.key; });
@@ -824,7 +827,8 @@
       renderAll();
       if (target) { ensureVisible(target); var nt = trOf(target); if (nt) nt.classList.add('sel'); }
       hub.emit('profiles');
-      if (fresh.length) toast('เจอโปรไฟล์ใหม่ ' + fresh.length + ' ตัว');
+      if (showBotToast()) { /* บอทใหม่จาก auto-add (§21) แทน "เจอโปรไฟล์ใหม่" */ }
+      else if (fresh.length) toast('เจอโปรไฟล์ใหม่ ' + fresh.length + ' ตัว');
       else if (manual) toast('รีโหลดแล้ว');
     }).catch(function (e) { if (manual) toast('รีโหลดไม่สำเร็จ: ' + e.message, true); })
       .then(function () {
@@ -1850,9 +1854,10 @@
   function drawTrash(msgFor, msg) {
     var it = trashItems || [], now = Date.now();
     $('tr-list').innerHTML = it.length ? it.map(function (x) {
-      var left = Math.max(0, Math.ceil((+x.expiresAt - now) / 86400000)), bn = x.browser === 'edge' ? 'edge' : 'chrome', pw = x.type === 'pw';
+      var left = Math.max(0, Math.ceil((+x.expiresAt - now) / 86400000)), bn = x.browser === 'edge' ? 'edge' : 'chrome', pw = x.type === 'pw', bot = x.type === 'bot';
       return '<div class="tr-row' + (pw ? ' pw' : '') + '" data-id="' + esc(x.trashId) + '"><svg class="bi"><use href="#i-' + bn + '"/></svg>' +
-        '<div class="tr-t"><div class="tr-n">' + (pw ? '<span class="tr-k">🔑 รหัสที่เซฟ ' + (+x.count || 0) + ' รายการ</span> · ' : '') + esc(x.name || x.dir) + '</div><div class="sub">' + esc((bn === 'edge' ? 'Edge' : 'Chrome') + ' · ' + x.dir) +
+        '<div class="tr-t"><div class="tr-n">' + (pw ? '<span class="tr-k">🔑 รหัสที่เซฟ ' + (+x.count || 0) + ' รายการ</span> · ' : '') + (bot ? '🤖 ' : '') + esc(x.name || x.dir) + (bot ? ' <span class="tr-k">· บอททั้งโฟลเดอร์ ' + (+x.count || 0) + ' โปรไฟล์</span>' : '') + '</div>' +
+        '<div class="sub"' + (bot ? ' title="' + esc(x.path || '') + '"' : '') + '>' + esc(bot ? (x.path || '') : (bn === 'edge' ? 'Edge' : 'Chrome') + ' · ' + x.dir) +
         ' · ลบเมื่อ ' + esc(fmtWhen(+x.deletedAt)) + ' · เหลือ ' + left + ' วัน</div>' +
         (msgFor === x.trashId ? '<div class="tr-msg">' + esc(msg) + '</div>' : '') + '</div>' +
         '<button class="btn sm" data-restore="' + esc(x.trashId) + '">' + icon('undo', 'bi') + 'กู้คืน</button></div>';
@@ -1885,62 +1890,102 @@
 
   /* ================= เบราว์เซอร์อื่น / บอท (DESIGN §21) ================= */
   // โฟลเดอร์ user-data-dir ที่บอทเปิด Chrome/Edge ของตัวเอง · server เก็บทะเบียนใน data\extra-dirs.json
-  // WCR Hub อ่าน/เปิดได้อย่างเดียว · ค้นหา = ตอนกดปุ่มเท่านั้น (สแกนดิสก์ ~1–5 วิ)
-  var xd = { ask: null, sug: null, busy: false, finding: false };
+  // WCR Hub อ่าน/เปิดได้อย่างเดียว · server ค้นหาเบื้องหลัง (เปิดโปรแกรม ~15 วิ · กด 🔄/F5 · ปุ่มค้นหา) แล้วเพิ่มบอทใหม่ให้เอง (ปิดได้)
+  // ✕ = เอาออกจากรายการ (จำไว้ ไม่เพิ่มกลับเอง) · 🗑 = ย้ายโฟลเดอร์บอททั้งก้อนลงถังขยะ (30 วัน · กู้คืนได้)
+  var xd = { ask: null, askDel: null, delRun: false, delBusy: false, sug: null, busy: false, finding: false, meta: { auto: true, ignored: [] }, fresh: new Set() };
+  var botToastN = null, findT = 0;
+  function xdOpen() { return $('xd-scrim').classList.contains('open'); }
   function xdMsg(t, err) { var m = $('xd-msg'); m.hidden = !t; m.textContent = t || ''; m.classList.toggle('err', !!err); }
   function brIcon(b) { return '<svg class="bi"><use href="#i-' + (b === 'edge' ? 'edge' : 'chrome') + '"/></svg>'; }
+  // คำตอบจาก /api/extra-dirs* : { items, auto, ignored, botNotice? }
+  function applyXd(r) {
+    if (!r) return;
+    if (Array.isArray(r.items)) setExtraDirs(r.items);
+    if (typeof r.auto === 'boolean') xd.meta.auto = r.auto;
+    if (Array.isArray(r.ignored)) xd.meta.ignored = r.ignored;
+    if (r.botNotice) takeBotNotice(r.botNotice, true);
+  }
   function openXd() {
     closeFloating(); closeCombos();
-    xd.ask = null; xd.sug = null; xdMsg('');
-    $('xd-path').value = ''; $('xd-sug').hidden = true; $('xd-sug').innerHTML = '';
-    drawXd(); $('xd-scrim').classList.add('open');
-    hub.api('GET', '/api/extra-dirs').then(function (r) { if (r && Array.isArray(r.items)) { setExtraDirs(r.items); drawXd(); } }, function () {});
+    xd.ask = xd.askDel = null; xd.sug = null; xdMsg('');
+    $('xd-path').value = '';
+    $('xd-auto').checked = xd.meta.auto;
+    drawXd(); drawSug(); $('xd-scrim').classList.add('open');
+    hub.api('GET', '/api/extra-dirs').then(function (r) { applyXd(r); $('xd-auto').checked = xd.meta.auto; drawXd(); drawSug(); }, function () {});
     setTimeout(function () { $('xd-find').focus(); }, 30);
   }
-  function closeXd() { $('xd-scrim').classList.remove('open'); xd.ask = null; }
-  function xdEscInline() { if (xd.ask) { xd.ask = null; drawXd(); return true; } return false; }
+  function closeXd() { clearTimeout(findT); xd.finding = false; $('xd-find').disabled = false; $('xd-scrim').classList.remove('open'); xd.ask = xd.askDel = null; xd.fresh.clear(); }
+  function xdEscInline() { if (xd.ask || xd.askDel) { xd.ask = xd.askDel = null; drawXd(); return true; } return false; }
   function drawXd() {
     var list = S.extraDirs;
     $('xd-list').innerHTML = list.length ? list.map(function (x) {
       if (xd.ask === x.id) {
-        return '<div class="xd-row confirm" data-id="' + esc(x.id) + '"><span class="ask">เอา <b>' + esc(x.label) + '</b> ออกจากรายการ?<br><span class="sub2">ไฟล์ของบอทไม่ถูกแตะ · แท็ก/โน้ตเก็บไว้ เพิ่มกลับมาเมื่อไรก็กลับมาเอง</span></span>' +
+        return '<div class="xd-row confirm" data-id="' + esc(x.id) + '"><span class="ask">เอา <b>' + esc(x.label) + '</b> ออกจากรายการ?<br><span class="sub2">ไฟล์ของบอทไม่ถูกแตะ · ไม่เพิ่มกลับเองอีก · แท็ก/โน้ตเก็บไว้ เพิ่มกลับมาเมื่อไรก็กลับมาเอง</span></span>' +
           '<button class="btn sm" type="button" data-no>ยกเลิก</button><button class="btn danger sm" type="button" data-yes>เอาออก</button></div>';
       }
       var n = +x.profiles;
+      if (xd.askDel === x.id) {
+        return '<div class="xd-row confirm del" data-id="' + esc(x.id) + '"><div class="ask">' +
+          '<b>ลบบอท ' + esc(x.label) + ' ทิ้ง?</b><div class="sub2" title="' + esc(x.path) + '">' + esc(x.display || x.path) + ' · ' + (n < 0 ? '?' : n) + ' โปรไฟล์</div>' +
+          '<div class="sub2">ย้ายทั้งโฟลเดอร์ลงถังขยะ กู้คืนได้ 30 วัน · บอทที่ใช้โฟลเดอร์นี้จะหาโปรไฟล์ไม่เจอจนกว่าจะกู้คืน</div>' +
+          (xd.delRun ? '<div class="xd-runw">' + icon('warn', 'bi') + '<span>' + esc(RUN_NOTE[x.browser === 'edge' ? 'edge' : 'chrome']) + '</span></div>' : '') +
+          '</div><button class="btn sm" type="button" data-no>ยกเลิก</button><button class="btn danger sm" type="button" data-delyes' + (xd.delBusy ? ' disabled' : '') + '>' +
+          (xd.delBusy ? 'กำลังลบ…' : xd.delRun ? 'ลองอีกครั้ง' : 'ลบทิ้ง') + '</button></div>';
+      }
       return '<div class="xd-row" data-id="' + esc(x.id) + '">' +
         '<div class="seg ico xd-br">' + ['chrome', 'edge'].map(function (b) {
           return '<button type="button" data-b="' + b + '"' + (x.browser === b ? ' class="on"' : '') + ' title="เปิดด้วย ' + (b === 'edge' ? 'Edge' : 'Chrome') + '">' + brIcon(b) + '</button>';
         }).join('') + '</div>' +
         '<div class="xd-t"><input class="xd-lbl" value="' + esc(x.label) + '" maxlength="40" spellcheck="false" autocomplete="off" title="ชื่อป้าย 🤖 ในรายการ · คลิกเพื่อแก้">' +
-        '<div class="sub" title="' + esc(x.path) + '">' + esc(x.display || x.path) + '</div></div>' +
+        '<div class="sub" title="' + esc(x.path) + '">' + (xd.fresh.has(x.id) ? '<span class="xd-new" title="เพิ่มอัตโนมัติเมื่อกี้">ใหม่</span>' : '') + esc(x.display || x.path) + '</div></div>' +
         '<span class="xd-n' + (n < 0 ? ' bad' : '') + '" title="' + (n < 0 ? 'หาโฟลเดอร์หรือไฟล์ Local State ไม่เจอ' : 'จำนวนโปรไฟล์ในโฟลเดอร์นี้') + '">' + (n < 0 ? '⚠ ไม่พบ' : n + ' โปรไฟล์') + '</span>' +
-        '<button class="ic xd-del" type="button" title="เอาออกจากรายการ (ไม่ลบไฟล์ของบอท)">' + icon('x') + '</button></div>';
+        '<button class="ic xd-del" type="button" title="เอาออกจากรายการ (ไม่ลบไฟล์ของบอท · ไม่เพิ่มกลับเอง)">' + icon('x') + '</button>' +
+        (n < 0 ? '' : '<button class="ic xd-trash" type="button" title="ลบบอทนี้ทิ้ง (ย้ายทั้งโฟลเดอร์ลงถังขยะ · กู้คืนได้ 30 วัน)">' + icon('trash') + '</button>') + '</div>';
     }).join('') : '<div class="xd-empty">ยังไม่มีโฟลเดอร์บอท · กด <b>ค้นหา</b> หรือวางที่อยู่โฟลเดอร์ด้านล่าง</div>';
   }
-  function drawSug() {
-    var r = xd.sug, el = $('xd-sug');
-    if (xd.finding) { el.hidden = false; el.innerHTML = '<div class="xd-empty"><span class="xd-spin"></span>กำลังค้นหาในเครื่อง… (ไม่เกิน ~5 วิ)</div>'; return; }
-    if (!r) { el.hidden = true; return; }
-    el.hidden = false;
-    var it = Array.isArray(r.items) ? r.items : [];
-    el.innerHTML = '<div class="xd-sh">' + (it.length ? 'เจอ ' + it.length + ' โฟลเดอร์ · ใช้ล่าสุดอยู่บน' : 'ไม่เจอโฟลเดอร์บอทในเครื่อง · วางที่อยู่เองในช่องด้านบนได้') + (r.truncated ? ' · ค้นไม่ครบ (หมดเวลา)' : '') + '</div>' +
-      it.map(function (x, i) {
-        var names = (x.names || []).join(', '), have = XD.has(x.id);   // สดจากรายการปัจจุบัน (เอาออกแล้วกดเพิ่มกลับได้)
-        return '<div class="xd-srow">' + brIcon(x.browser) +
-          '<div class="xd-t"><div class="xd-sn">' + esc(x.label) + (x.running ? '<span class="xd-run" title="มี ' + (x.browser === 'edge' ? 'Edge' : 'Chrome') + ' ที่ใช้โฟลเดอร์นี้เปิดอยู่ตอนนี้">● เปิดอยู่</span>' : '') + '</div>' +
-          '<div class="sub" title="' + esc(x.path + (names ? '\nโปรไฟล์: ' + names : '')) + '">' + esc(x.display || x.path) + ' · ' + (+x.profiles || 0) + ' โปรไฟล์ · ' + esc(fmtWhen(+x.modified)) + '</div></div>' +
-          (have ? '<span class="xd-ok" title="อยู่ในรายการแล้ว">' + icon('check') + '</span>'
-            : '<button class="btn sm" type="button" data-add="' + i + '" title="เพิ่มโฟลเดอร์นี้">' + icon('plus', 'bi') + 'เพิ่ม</button>') + '</div>';
-      }).join('');
+  function sugRow(x, i, kind) {
+    var have = XD.has(x.id), names = (x.names || []).join(', ');   // สดจากรายการปัจจุบัน (เอาออกแล้วกดเพิ่มกลับได้)
+    var sub = kind === 'ig' ? esc(x.display || x.path) + (x.exists === false ? ' · <span class="xd-gone" title="ถ้าลบทิ้งจาก WCR Hub กู้คืนได้ที่ ⚙ → ถังขยะ">ไม่พบโฟลเดอร์แล้ว</span>' : '')
+      : esc(x.display || x.path) + ' · ' + (+x.profiles || 0) + ' โปรไฟล์ · ' + esc(fmtWhen(+x.modified));
+    return '<div class="xd-srow' + (kind === 'ig' ? ' ig' : '') + '">' + brIcon(x.browser) +
+      '<div class="xd-t"><div class="xd-sn">' + esc(x.label) + (x.running ? '<span class="xd-run" title="มี ' + (x.browser === 'edge' ? 'Edge' : 'Chrome') + ' ที่ใช้โฟลเดอร์นี้เปิดอยู่ตอนนี้">● เปิดอยู่</span>' : '') + '</div>' +
+      '<div class="sub" title="' + esc(x.path + (names ? '\nโปรไฟล์: ' + names : '')) + '">' + sub + '</div></div>' +
+      (have ? '<span class="xd-ok" title="อยู่ในรายการแล้ว">' + icon('check') + '</span>'
+        : '<button class="btn sm" type="button" data-add="' + kind + ':' + i + '"' + (x.exists === false ? ' disabled' : '') + ' title="เพิ่มโฟลเดอร์นี้">' + icon('plus', 'bi') + 'เพิ่ม</button>') + '</div>';
   }
+  // กล่องล่าง: ผลค้นหา (ไม่รวมที่เอาออกไว้) + "เอาออกไว้" (ไม่เพิ่มเอง · กด ＋ เพิ่ม เพื่อเอากลับ)
+  function drawSug() {
+    var r = xd.sug, el = $('xd-sug'), ig = xd.meta.ignored || [], h = '';
+    if (xd.finding) h += '<div class="xd-empty"><span class="xd-spin"></span>กำลังค้นหาในเครื่อง… (ไม่เกิน ~5 วิ)</div>';
+    else if (r) {
+      var it = (Array.isArray(r.items) ? r.items : []).filter(function (x) { return !x.ignored || XD.has(x.id); });
+      h += '<div class="xd-sh">' + (it.length ? 'เจอ ' + it.length + ' โฟลเดอร์ · ใช้ล่าสุดอยู่บน' : 'ไม่เจอโฟลเดอร์บอทใหม่ในเครื่อง · วางที่อยู่เองในช่องด้านบนได้') + (r.truncated ? ' · ค้นไม่ครบ (หมดเวลา)' : '') + '</div>' +
+        it.map(function (x) { return sugRow(x, r.items.indexOf(x), 's'); }).join('');
+    }
+    if (ig.length) {
+      h += '<div class="xd-sh' + (h ? ' xd-sh2' : '') + '" title="เอาออกด้วย ✕ หรือลบทิ้งแล้ว · ระบบไม่เพิ่มกลับเอง">เอาออกไว้ · ไม่เพิ่มอัตโนมัติ (' + ig.length + ')</div>' +
+        ig.map(function (x, i) { return sugRow(x, i, 'ig'); }).join('');
+    }
+    el.hidden = !h; el.innerHTML = h;
+  }
+  // ค้นหา = ขอผลจากการค้นเบื้องหลังของ server (ไม่บล็อก) · pending → ถามซ้ำทุก 0.7 วิ เฉพาะตอน modal เปิด
   function findXd() {
     if (xd.finding) return;
     xd.finding = true; xdMsg(''); drawSug(); $('xd-find').disabled = true;
-    hub.api('GET', '/api/extra-dirs/suggest').then(function (r) { xd.sug = r || { items: [] }; }, function (e) { xd.sug = null; xdMsg('ค้นหาไม่สำเร็จ: ' + e.message, true); })
-      .then(function () { xd.finding = false; $('xd-find').disabled = false; drawSug(); });
+    var tries = 0, fresh = '?fresh=1';
+    var done = function () { xd.finding = false; $('xd-find').disabled = false; drawSug(); };
+    var ask = function () {
+      if (!xdOpen()) { done(); return; }
+      hub.api('GET', '/api/extra-dirs/suggest' + fresh).then(function (r) {
+        applyXd(r); fresh = '';
+        if (r && r.pending && ++tries < 30) { findT = setTimeout(ask, 700); return; }
+        xd.sug = (r && r.sug) || { items: [] }; drawXd(); done();
+      }, function (e) { xd.sug = null; xdMsg('ค้นหาไม่สำเร็จ: ' + e.message, true); done(); });
+    };
+    ask();
   }
-  function afterXdChange(items, msg) {
-    setExtraDirs(items); drawXd(); if (xd.sug) drawSug();
+  function afterXdChange(r, msg) {
+    applyXd(r); drawXd(); drawSug();
     if (themeCombo.open) themeCombo.fill();
     if (msg) toast(msg);
     reload(false);   // รายชื่อโปรไฟล์ใหม่ (เพิ่ม → "เจอโปรไฟล์ใหม่ n ตัว" · เอาออก/เปลี่ยนป้าย → อัปเดตแถว)
@@ -1952,7 +1997,7 @@
     hub.api('POST', '/api/extra-dirs', body).then(function (r) {
       $('xd-path').value = '';
       var x = (r.items || []).filter(function (i) { return i.id === r.id; })[0];
-      afterXdChange(r.items, x && x.profiles === 0 ? 'เพิ่ม 🤖 ' + x.label + ' แล้ว · ยังไม่มีโปรไฟล์ในโฟลเดอร์นี้' : null);
+      afterXdChange(r, x && x.profiles === 0 ? 'เพิ่ม 🤖 ' + x.label + ' แล้ว · ยังไม่มีโปรไฟล์ในโฟลเดอร์นี้' : null);
     }, function (e) { xdMsg(e.message, true); if (btn) btn.disabled = false; })
       .then(function () { xd.busy = false; });
   }
@@ -1967,30 +2012,82 @@
     xdMsg('');
     hub.api('PUT', '/api/extra-dirs/' + encodeURIComponent(id), patch).then(function (r) {
       if (patch.browser && patch.browser !== old.browser) moveBotKeys(old.browser + '@' + id + '|', patch.browser + '@' + id + '|');
-      afterXdChange(r.items, patch.browser ? '🤖 ' + old.label + ' → เปิดด้วย ' + (patch.browser === 'edge' ? 'Edge' : 'Chrome') : null);
+      afterXdChange(r, patch.browser ? '🤖 ' + old.label + ' → เปิดด้วย ' + (patch.browser === 'edge' ? 'Edge' : 'Chrome') : null);
     }, function (e) { xdMsg(e.message, true); drawXd(); });
   }
+  function botFilterReset(r) { if (S.settings.browser === 'bot' && !((r && r.items) || []).length) { S.settings.browser = 'all'; saveSettings(); } }
   function delXd(id) {
     var x = XD.get(id);
     hub.api('DELETE', '/api/extra-dirs/' + encodeURIComponent(id)).then(function (r) {
-      xd.ask = null;
-      if (S.settings.browser === 'bot' && !(r.items || []).length) { S.settings.browser = 'all'; saveSettings(); }
-      afterXdChange(r.items, 'เอา 🤖 ' + (x ? x.label : '') + ' ออกแล้ว · ไฟล์ของบอทไม่ถูกแตะ');
+      xd.ask = null; botFilterReset(r);
+      afterXdChange(r, 'เอา 🤖 ' + (x ? x.label : '') + ' ออกแล้ว · ไฟล์ของบอทไม่ถูกแตะ');
     }, function (e) { xdMsg(e.message, true); });
   }
+  // 🗑 ลบบอททิ้ง: server ย้ายทั้งโฟลเดอร์ลงถังขยะ (เปิดอยู่ = 409 → ขึ้นวิธีปิด) · เลิกทำ = กู้คืนที่เดิม + ลงทะเบียนกลับ
+  function trashXd(id) {
+    var x = XD.get(id); if (!x || xd.delBusy) return;
+    xd.delBusy = true; drawXd(); xdMsg('');
+    hub.api('POST', '/api/delete-bot', { id: id }).then(function (r) {
+      xd.askDel = null; xd.delBusy = false; xd.delRun = false; botFilterReset(r);
+      trashN++;
+      afterXdChange(r);
+      var tid = r && r.trashId;
+      toast('ลบบอท ' + x.label + ' แล้ว · อยู่ในถังขยะ 30 วัน', false, 10000, tid ? { label: 'เลิกทำ', fn: function () { restoreBot(tid, x.label); } } : null);
+    }, function (e) {
+      xd.delBusy = false;
+      if (e.status === 409) xd.delRun = true; else { xd.askDel = null; xdMsg('ลบไม่สำเร็จ: ' + e.message, true); }
+      drawXd();
+    });
+  }
+  function restoreBot(tid, label, onFail) {
+    return restoreProfile(tid, '🤖 ' + label, onFail).then(function (r) {
+      if (r && xdOpen()) hub.api('GET', '/api/extra-dirs').then(function (q) { applyXd(q); drawXd(); drawSug(); }, function () {});
+      return r;
+    });
+  }
+  function setAutoXd(on) {
+    hub.api('PUT', '/api/extra-dirs/auto', { on: on }).then(function (r) {
+      applyXd(r); $('xd-auto').checked = xd.meta.auto;
+      toast(on ? 'เปิดเพิ่มบอทใหม่อัตโนมัติ · กำลังค้นหา…' : 'ปิดเพิ่มบอทใหม่อัตโนมัติ · เพิ่มเองด้วยปุ่มค้นหา');
+      if (on) setTimeout(checkBotNotice, 6000);
+    }, function (e) { $('xd-auto').checked = !on; xdMsg(e.message, true); });
+  }
+  // server เพิ่มบอทใหม่อัตโนมัติ → แจ้งผ่าน boot / profiles / ping / extra-dirs (ส่งครั้งเดียว) · n = { n, ids, labels, items }
+  function takeBotNotice(n, refresh) {
+    if (!n || !(n.n > 0)) return;
+    if (Array.isArray(n.items)) setExtraDirs(n.items);
+    (n.ids || []).forEach(function (id) { xd.fresh.add(id); });
+    botToastN = n;
+    if (xdOpen()) { drawXd(); drawSug(); }
+    if (themeCombo.open) themeCombo.fill();
+    if (refresh) { if (reloading) setTimeout(function () { reload(false); }, 900); else reload(false); }   // reload โชว์ toast ตอนจบ
+  }
+  function showBotToast() {
+    var n = botToastN; if (!n) return false;
+    botToastN = null;
+    var names = (n.labels || []).slice(0, 3).join(', ') + ((n.labels || []).length > 3 ? ' …' : '');
+    toast('🤖 เจอบอทใหม่ ' + n.n + ' ตัว · ' + names, false, 8000, xdOpen() ? null : { label: 'ดู', icon: null, fn: openXd });
+    return true;
+  }
+  // ถามครั้งเดียว (ไม่ใช่วนถาม) หลังเหตุที่ทำให้ server ค้น: เปิดหน้า · กด 🔄 · เปิดสวิตช์
+  function checkBotNotice() { hub.api('GET', '/api/ping').then(function (r) { if (r && r.botNotice) takeBotNotice(r.botNotice, true); }, function () {}); }
   function bindXd() {
+    hub._onBotNotice = function (n) { takeBotNotice(n, true); };
     $('xd-x').onclick = closeXd; $('xd-done').onclick = closeXd;
     $('xd-scrim').addEventListener('mousedown', function (e) { if (e.target === $('xd-scrim')) closeXd(); });
     $('xd-find').onclick = findXd;
+    $('xd-auto').addEventListener('change', function (e) { setAutoXd(e.target.checked); });
     $('xd-addbtn').onclick = function () { var v = $('xd-path').value.trim(); if (v) addXd(v, null, $('xd-addbtn')); else $('xd-path').focus(); };
     $('xd-path').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('xd-addbtn').click(); } });
     $('xd-path').addEventListener('input', function () { $('xd-addbtn').disabled = false; });
     $('xd-list').addEventListener('click', function (e) {
       var row = e.target.closest('.xd-row'); if (!row) return;
       var id = row.dataset.id;
-      if (e.target.closest('[data-no]')) { xd.ask = null; drawXd(); return; }
+      if (e.target.closest('[data-no]')) { xd.ask = xd.askDel = null; xd.delRun = false; drawXd(); return; }
       if (e.target.closest('[data-yes]')) { delXd(id); return; }
-      if (e.target.closest('.xd-del')) { xd.ask = id; drawXd(); var y = $('xd-list').querySelector('[data-no]'); if (y) y.focus(); return; }
+      if (e.target.closest('[data-delyes]')) { trashXd(id); return; }
+      if (e.target.closest('.xd-del')) { xd.ask = id; xd.askDel = null; drawXd(); var y = $('xd-list').querySelector('[data-no]'); if (y) y.focus(); return; }
+      if (e.target.closest('.xd-trash')) { xd.askDel = id; xd.ask = null; xd.delRun = false; drawXd(); var y2 = $('xd-list').querySelector('[data-no]'); if (y2) y2.focus(); return; }
       var b = e.target.closest('.xd-br button'); if (b && !b.classList.contains('on')) updXd(id, { browser: b.dataset.b });
     });
     $('xd-list').addEventListener('keydown', function (e) {
@@ -2006,8 +2103,9 @@
       updXd(id, { label: v });
     });
     $('xd-sug').addEventListener('click', function (e) {
-      var b = e.target.closest('[data-add]'); if (!b || !xd.sug || b.disabled) return;
-      var x = xd.sug.items[+b.dataset.add]; if (x) addXd(x.path, x.browser, b);
+      var b = e.target.closest('[data-add]'); if (!b || b.disabled) return;
+      var k = b.dataset.add.split(':'), src = k[0] === 'ig' ? xd.meta.ignored : (xd.sug && xd.sug.items) || [];
+      var x = src[+k[1]]; if (x) addXd(x.path, x.browser, b);
     });
   }
 
@@ -2110,7 +2208,7 @@
     var el = $('toast'), ab = $('toast-a'); $('toast-t').textContent = t; el.classList.toggle('err', !!err); el.classList.add('show');
     toastAct = act || null;
     ab.hidden = !toastAct; el.classList.toggle('act', !!toastAct);
-    if (toastAct) ab.innerHTML = icon('undo', 'bi') + esc(toastAct.label);
+    if (toastAct) ab.innerHTML = (toastAct.icon === undefined ? icon('undo', 'bi') : toastAct.icon ? icon(toastAct.icon, 'bi') : '') + esc(toastAct.label);
     clearTimeout(toastT); toastT = setTimeout(hideToast, ms || (err ? 3500 : 1800));
   }
   function hideToast() { clearTimeout(toastT); $('toast').classList.remove('show', 'act'); toastAct = null; }
@@ -2194,6 +2292,9 @@
     qEl.focus();
     hub._startSession();
     schedulePw(2500);   // นับรหัสที่เซฟ: server เริ่มสแกนหลังว่าง 2 วิ → ถามทีหลัง ไม่ถ่วงการเปิดหน้า
+    // บอทใหม่ (§21): server ค้นเบื้องหลัง ~15 วิหลังเปิด → แจ้งมากับ boot (ถ้ามีค้าง) หรือถามครั้งเดียวหลัง 24 วิ
+    if (b.botNotice) { takeBotNotice(b.botNotice, false); showBotToast(); }
+    setTimeout(checkBotNotice, 24000);
     readyRes(true);
   }
   function bootFail(e) {

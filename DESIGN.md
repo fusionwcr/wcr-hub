@@ -85,7 +85,7 @@ Content-Type: html css js json svg png ico woff2 · `Cache-Control: no-cache` ·
 | GET | `/api/browser-running?browser=chrome` | `{ browser, running }` (ข้อ 18) |
 | POST | `/api/delete-profile` | `{ browser, dir, force? }` → `{ ok, key, trashId, trashPath }` · browser รันอยู่ = 409 `{ error, running:true }` (ข้อ 18) |
 | POST | `/api/restore-profile` | `{ trashId }` → `{ ok, key, dir }` (ข้อ 18) |
-| GET | `/api/trash` | `{ items:[{ trashId, type:"profile"\|"pw", browser, dir, key, name, deletedAt, expiresAt, count? }] }` ใหม่สุดก่อน |
+| GET | `/api/trash` | `{ items:[{ trashId, type:"profile"\|"pw"\|"bot", browser, dir, key, name, deletedAt, expiresAt, count?, path? }] }` ใหม่สุดก่อน |
 | PUT | `/api/data` | บันทึก profiles.json ทั้งก้อน (schema ข้อ 7) → `{ ok }` |
 | PUT | `/api/settings` | บันทึก settings.json → `{ ok }` |
 | PUT | `/api/themes/<id>` | บันทึกธีมผู้ใช้ลง `data\themes\<id>.json` (id ห้ามชนธีมติดเครื่อง) |
@@ -95,10 +95,12 @@ Content-Type: html css js json svg png ico woff2 · `Cache-Control: no-cache` ·
 | GET | `/api/passwords?key=<key>` | รายการ `{ key, items:[{ site, realm, username, lastUsed, timesUsed, store, sync }] }` เรียงตามเว็บ · ไม่มีรหัสผ่าน (ข้อ 19, 20) |
 | POST | `/api/delete-passwords` | `{ browser, dir, items:[{ realm, username }] }` หรือ `{ browser, dir, all:true }` → `{ ok, key, deleted, trashId, count, accounts, synced }` · browser รันอยู่ = 409 (ข้อ 20) |
 | POST | `/api/restore-passwords` | `{ trashId }` (`pw-…`) → `{ ok, key, restored, mode:"file"\|"merge", count, accounts }` (ข้อ 20) |
-| GET/POST | `/api/extra-dirs` | โฟลเดอร์บอท: GET `{ items }` · POST `{ path, browser?, label? }` → `{ ok, id, items }` (ข้อ 21) |
-| PUT/DELETE | `/api/extra-dirs/<id>` | `{ label?, browser? }` → `{ ok, items }` · DELETE = เอาออกจากรายการ (ไม่แตะโฟลเดอร์) (ข้อ 21) |
-| GET | `/api/extra-dirs/suggest` | ค้นโฟลเดอร์บอทในเครื่อง (กดปุ่มเท่านั้น · ≤ ~5 วิ) → `{ items, scanned, candidates, ms, truncated }` (ข้อ 21) |
-| GET | `/api/ping` | `{ ok }` (หน้าเว็บเรียกทุก 30 วิ) |
+| GET/POST | `/api/extra-dirs` | โฟลเดอร์บอท: GET `{ items, auto, ignored }` · POST `{ path, browser?, label? }` → `{ ok, id, items, auto, ignored }` (ข้อ 21) |
+| PUT/DELETE | `/api/extra-dirs/<id>` | `{ label?, browser? }` → `{ ok, items, auto, ignored }` · DELETE = เอาออกจากรายการ + จดลงรายการข้าม (ไม่แตะโฟลเดอร์) (ข้อ 21) |
+| GET | `/api/extra-dirs/suggest[?fresh=1]` | ผลค้นเบื้องหลังล่าสุด → `{ pending:false, sug:{ items, scanned, candidates, ms, truncated, at }, items, auto, ignored }` · ยังไม่มี/fresh เก่ากว่า 10 วิ = เริ่มค้น → `{ pending:true, … }` (ข้อ 21) |
+| PUT | `/api/extra-dirs/auto` | `{ on: bool }` เพิ่มบอทใหม่อัตโนมัติ → `{ ok, items, auto, ignored }` (ข้อ 21) |
+| POST | `/api/delete-bot` | `{ id }` → ย้ายโฟลเดอร์บอททั้งก้อนลงถังขยะ `{ ok, id, trashId, items, auto, ignored }` · เปิดอยู่ = 409 `{ running:true }` (ข้อ 21) |
+| GET | `/api/ping` | `{ ok, botNotice? }` (หน้าเว็บเรียกทุก 30 วิ · โหมด host ไม่เรียก) |
 | POST | `/api/bye` | ปิด server (รับจาก sendBeacon — **sendBeacon ใส่ header ไม่ได้** → ให้ส่ง token ใน body `t=<token>` แบบ text/plain แทน และ server รับเฉพาะ path นี้แบบนี้) |
 
 **Profile object** (จาก /api/boot, /api/profiles):
@@ -161,7 +163,7 @@ Content-Type: html css js json svg png ico woff2 · `Cache-Control: no-cache` ·
 - combo box สร้างเนื้อหาตอน**เปิด**เท่านั้น
 - **ห้าม** `backdrop-filter` · ห้าม `transition` บน `*` ทั้งหน้า (ใส่เฉพาะ element ที่ต้องการ) · animation สั้น (≤150 ms) ใช้ transform/opacity เท่านั้น
 - บันทึกข้อมูล: debounce 400 ms แล้ว `PUT /api/data` ทั้งก้อน (ไฟล์เล็ก)
-- ping ทุก 30 วิ · `pagehide` → `navigator.sendBeacon('/api/bye', 't='+token)`
+- ping ทุก 30 วิ (โหมด host ไม่ ping) · ถามครั้งเดียว (ไม่วน) หลังเปิดหน้า 24 วิ / หลังกด 🔄 7 วิ / หลังเปิดสวิตช์บอท 6 วิ เพื่อรับ `botNotice` (§21) · `pagehide` → `navigator.sendBeacon('/api/bye', 't='+token)`
 - คีย์ลัดตามม็อคอัพ: ↑↓ · Enter · Shift+Enter · F2 · Ctrl+D · F5 · Ctrl+K · Esc
 - ทุกฟีเจอร์ในม็อคอัพ v3 + จัดการแท็ก + มุม ✳ Claude (คำสั่ง `/wcr-hub`) ต้องอยู่ครบ
 
@@ -201,6 +203,7 @@ install.ps1 [-Source <โฟลเดอร์ต้นฉบับ>] [-Uninstal
 - `hub.ps1 -DryRun` → `/api/open` และ `/api/new-profile` ไม่เปิดอะไรจริง แค่คืน `{ ok, dryRun: true, exe, args }` และเขียน log (ไว้ให้ agent/ตัวตรวจเทสโดยไม่เปิดโปรไฟล์จริงของฟิวส์)
 - `-DryRun` กับข้อ 18: new-profile ไม่สร้างโฟลเดอร์ (คืน `prefs` ที่จะเขียน) · delete/restore ตรวจทุกอย่าง (รวมเช็ค browser รันอยู่) แล้วคืนแผน `{ dryRun, trashId, moveFrom, ... }` ไม่แตะไฟล์ · ล้างถังขยะแค่ log
 - **ชี้ server ไปที่ user-data-dir ทดสอบ:** env `WCRHUB_CHROME_USERDATA` / `WCRHUB_EDGE_USERDATA` = โฟลเดอร์ (เช่นใน scratchpad) → อ่าน/เขียน Local State ที่นั่น · เช็ค "รันอยู่" เทียบกับโฟลเดอร์นั้น · **ทุกคำสั่งเปิด browser ใส่ `--user-data-dir="<โฟลเดอร์นั้น>"` ให้อัตโนมัติ** (ไม่มีทางเผลอเปิด/แก้ของจริง) · log บรรทัด `TEST override ...` · ใช้คู่กับ `-DataRoot` ชั่วคราว
+- **ค้นโฟลเดอร์บอทในโฟลเดอร์ทดสอบ (§21):** env `WCRHUB_SCAN_ROOT` = โฟลเดอร์ → สแกนใต้โฟลเดอร์นั้นแทน `%LOCALAPPDATA%` · process ที่รันอยู่นับเฉพาะ path ใต้โฟลเดอร์นั้น (ไม่ดึงบอทจริงเข้ามา) · log `TEST override scan root=…`
 
 ## 16. โหมดหน้าต่างลอย (Host .exe) — **ทางหลัก** (ฟิวส์เคาะ 2026-12-16 แทนการเปิด Edge --app)
 เหตุผล: วัดแล้ว Edge --app แยกตัว = เปิด ~1.5 วิ + RAM ~400 MB ทุกครั้ง · ฟิวส์อยากได้ "โปรแกรมเล็กลอยกลางจอ" · ยอม RAM ค้างราว 150–250 MB แลกกับเด้งทันที
@@ -307,7 +310,7 @@ Chrome/Edge เก็บชื่อโปรไฟล์ใน Local State ข�
 - SQLite = `C:\Windows\System32\winsqlite3.dll` (มากับ Windows) ผ่าน `Add-Type -MemberDefinition` P/Invoke 7 ตัว (§16b) · คอมไพล์ครั้งแรก ~0.4 วิ ตอนสแกนรอบแรก (นอกเส้นทางเปิดโปรแกรม) · ไม่มี DLL = `unavailable:true` → UI ซ่อนคอลัมน์
 - `site` = host ของ `origin_url` · `android://<hash>@<แพ็กเกจ>/` → `android: <แพ็กเกจ>` · อื่นๆ = `signon_realm` · `lastUsed` = `date_last_used` (µs นับจาก 1601) → ms Unix (0 = ไม่เคยใช้)
 - **สแกนตอนว่าง ไม่ถ่วง /api/boot:** loop หลักเรียก `Invoke-PwIdle` ทุกรอบ · เริ่มรอบตรวจเมื่อไม่มี request (ไม่นับ `ping`/`passwords`) ≥ 2 วิ · รอบตรวจ = stat 2 ไฟล์ต่อโปรไฟล์ (เทียบเวลาแก้ไข+ขนาด) → ไม่เปลี่ยนใช้ตัวเลขใน cache.json · เปลี่ยน → เข้าคิวอ่านทีละโปรไฟล์ (~10–15 ms ต่อตัว) · มี request เข้ามา = พักจนว่าง ≥ 250 ms · อ่านไม่ได้ = ข้ามจนกว่าไฟล์จะเปลี่ยน · `GET /api/profiles` (รีโหลด) = ตั้งให้ตรวจใหม่
-- `?key=` ตรวจแบบ `/api/open`: browser ∈ {chrome, edge} · dir ตรง key ใน info_cache ตอนนั้น + ชื่อโฟลเดอร์ชั้นเดียว · ไม่ผ่าน = 400 · อ่านสดจากไฟล์ทุกครั้ง (อัปเดตตัวเลขในแคชไปด้วย) · token/Host/Origin เหมือน API อื่น
+- `?key=` ตรวจแบบ `/api/open`: ส่วนหน้า `|` = source key ที่รู้จักตอนนั้น (`chrome` · `edge` · `<browser>@<id>` ของโฟลเดอร์บอทในทะเบียน §21) · dir ตรง key ใน info_cache ตอนนั้น + ชื่อโฟลเดอร์ชั้นเดียว · ไม่ผ่าน = 400 · อ่านสดจากไฟล์ทุกครั้ง (อัปเดตตัวเลขในแคชไปด้วย) · token/Host/Origin เหมือน API อื่น
 - **วัดจริง (เครื่องฟิวส์ 2026-12-17 · 32 โปรไฟล์ · Edge เปิดอยู่ระหว่างวัด):** อ่านครบทุกตัวรอบแรก work ~0.4 วิ (wall ~0.85 วิ เพราะแบ่งชิ้น) + Add-Type ~0.4 วิ · รอบถัดไปที่ไม่มีไฟล์เปลี่ยน ~0 ms · `/api/passwords` ตอบ 0–2 ms
 
 **UI**
@@ -363,9 +366,10 @@ Chrome/Edge เก็บชื่อโปรไฟล์ใน Local State ข�
 
 ## 21. เบราว์เซอร์อื่น / บอท — โฟลเดอร์ `--user-data-dir` เพิ่มเติม (2026-12-17)
 เจ้าของ: "เครื่องที่มีบัญชีบอท Chrome ไม่เข้า (ไม่โผล่ใน WCR Hub) แก้ได้ไหม · เครื่องเราก็มี 2–3 ตัว" — บอทเปิด Chrome/Edge ด้วย `--user-data-dir` ของตัวเอง (เช่น `%LOCALAPPDATA%\my-bot\chrome-profile`) → ไม่อยู่ใน User Data หลัก จึงไม่เห็น
-**หลักการ: อ่าน + เปิดได้อย่างเดียว · ห้ามเขียนอะไรลงในโฟลเดอร์ของบอท** (บอทพึ่งโปรไฟล์พวกนี้)
+**หลักการ: อ่าน + เปิดได้อย่างเดียว · ห้ามเขียนอะไรลงในโฟลเดอร์ของบอท** (บอทพึ่งโปรไฟล์พวกนี้) · ข้อยกเว้นเดียว = ผู้ใช้กด 🗑 ลบบอททิ้ง → ย้ายทั้งโฟลเดอร์ลงถังขยะ (ไม่แก้ไฟล์ข้างใน · กู้คืนได้ 30 วัน)
 
-**ทะเบียน — `data\extra-dirs.json`** `{ "version":1, "items":[ { "id":"b20804173c", "label":"my-bot", "path":"C:\\...\\my-bot\\chrome-profile", "browser":"chrome" } ] }`
+**ทะเบียน — `data\extra-dirs.json`** `{ "version":1, "auto":true, "items":[ { "id":"b20804173c", "label":"my-bot", "path":"C:\\...\\my-bot\\chrome-profile", "browser":"chrome" } ], "ignored":[ "C:\\...\\old-bot\\User Data" ] }`
+- `auto` = เพิ่มบอทใหม่อัตโนมัติ (ไม่มี = true) · `ignored` = path เต็มที่ผู้ใช้เอาออก (✕) หรือลบทิ้ง (🗑) → auto-add ไม่เพิ่มกลับ (เทียบด้วย id · สูงสุด 200 เก่าสุดหลุดก่อน · ตรวจรูปแบบ path ซ้ำตอนโหลด)
 - แยกจาก `settings.json` โดยตั้งใจ: settings ถูกหน้าเว็บ/host เขียนทับทั้งก้อนโดยไม่ตรวจ แต่ `path` ไปอยู่ใน argument ตอนเปิด browser → ให้ server เขียนเองเท่านั้น ผ่าน API ที่ตรวจทุกช่อง · ไฟล์พัง/แก้มือผิด → ตรวจซ้ำตอนโหลด ตัวไหนไม่ผ่านทิ้ง
 - `id` = sha1 ของ path เต็ม (ตัวพิมพ์เล็ก) 10 ตัวแรก (hex) → เพิ่มโฟลเดอร์เดิมซ้ำได้ id เดิม · สูงสุด 20 โฟลเดอร์ · `label` 1–40 ตัว (ค่าเริ่ม = ชื่อโฟลเดอร์ท้าย · ถ้าเป็นชื่อกลางๆ เช่น `User Data`/`chrome-profile` ใช้ชื่อโฟลเดอร์แม่) · `browser` เดาจาก path มีคำว่า `edge` → edge ไม่งั้น chrome (เปลี่ยนได้)
 - เพิ่มได้เมื่อ: path แบบ `X:\...` บนเครื่อง (ขยาย `%ENV%` · ตัด `"` และ `\` ท้าย · ไม่รับ `\\server\share`/relative) · โฟลเดอร์มีจริง · มีไฟล์ `Local State` ที่ parse ได้ (วาง path ของไฟล์ Local State มา = ใช้โฟลเดอร์ของมัน · วางโฟลเดอร์โปรไฟล์ข้างใน = บอกให้ใช้โฟลเดอร์แม่) · **ห้าม**: User Data หลักของ Chrome/Edge (ของจริง + ที่ชี้ทดสอบ) และทุกอย่างใต้ `data\` ของ WCR Hub · ซ้ำ = 409
@@ -383,20 +387,39 @@ Chrome/Edge เก็บชื่อโปรไฟล์ใน Local State ข�
 - รหัสที่เซฟ (ข้อ 19): นับ/ดูรายการได้ (ทางอ่านสำเนาเดิม ใช้ได้กับทุก user-data root) · ลบไม่ได้
 - UI: modal ✏️ ไม่มี "🗑 ลบโปรไฟล์" และลิงก์ "เปลี่ยนชื่อใน Chrome/Edge ↗" · popover 🔑 ไม่มีปุ่มลบ/ลบทั้งหมด + ท้าย "โปรไฟล์บอท ดูได้อย่างเดียว"
 
-**ค้นหา — `GET /api/extra-dirs/suggest`** (กดปุ่มเท่านั้น · บล็อก server ระหว่างค้น)
+**ค้นหา — เบื้องหลัง (2026-12-17 แก้ · เดิมกดปุ่มเท่านั้นและบล็อก server 1–5 วิ)**
+- ตัวสแกนรันใน **runspace แยก** (`[runspacefactory]` + `OpenAsync` + `BeginInvoke`) · ส่งเข้าเป็นค่าคงที่ (`$cfg`: ข้อความ + regex อ่านอย่างเดียว) · runspace คืน hashtable ก้อนใหม่ → main loop เห็น `IsCompleted` แล้วทำต่อเองทั้งหมด (คำนวณ added/ignored · auto-add · เขียน extra-dirs.json) → **ไม่มีตัวแปรใช้ร่วมระหว่าง thread** · ฟังก์ชันที่ runspace ใช้ = สำเนาข้อความของฟังก์ชันชุดเดียวกับ server (ไม่มีโค้ดซ้ำ) · เปิด runspace ตอนเริ่มค้น ปิดเมื่อเสร็จ (ไม่ค้าง RAM) · ปิด server ระหว่างค้น = `BeginStop` ไม่รอ
+- **ค้นเมื่อ:** (1) ~15 วิหลังเปิด server (2) ผู้ใช้กด 🔄/F5 (`GET /api/profiles?user=1` · โฟกัสหน้าต่างไม่นับ) — (1)(2) ต้องเปิด "เพิ่มอัตโนมัติ" และห่างการค้นครั้งก่อน ≥ 60 วิ (ไม่งั้น log `auto-scan skipped`) (3) กดปุ่ม "ค้นหา" (`?fresh=1` · ผลเก่ากว่า 10 วิ = ค้นใหม่ · ไม่สนสวิตช์/60 วิ) (4) เปิดสวิตช์
+- `GET /api/extra-dirs/suggest` ไม่สแกนเอง: มีผลแล้ว = ตอบผลล่าสุด · ยังไม่มี/กำลังค้น = `{ pending:true }` → หน้าเว็บถามซ้ำทุก 0.7 วิ เฉพาะตอน modal เปิด
 1. `--user-data-dir` ของ `chrome.exe`/`msedge.exe` ตัวหลัก (ไม่มี `--type=`) ที่รันอยู่ (WMI · นอก LOCALAPPDATA ก็ได้ · รู้ browser จากชื่อ process · `running:true`)
 2. BFS ใต้ `%LOCALAPPDATA%` ลึก 3 ชั้นหาโฟลเดอร์ที่มี `Local State` · ไม่ลงไปในโฟลเดอร์ที่เจอแล้ว · ไม่ตาม junction · อ่านไม่ได้ข้ามเงียบ · หยุดสแกนที่ 3.8 วิ / ทั้งหมด 5 วิ (`truncated:true`)
 - ตัดทิ้ง: โฟลเดอร์หลัก · `data\` ของ WCR Hub · `LOCALAPPDATA\Temp` · `EBWebView` · `Microsoft\Copilot` · ชั้นที่ชื่อมี `tmp|temp|probe|shot|lighthouse|playwright|headless` หรือขึ้นต้น `cdp-`/`ct-` · (+ `Packages` · `CrashDumps` · browser ค่ายอื่น Brave/Vivaldi/Opera/Yandex/Chromium · `Chrome|Edge Beta/Dev/SxS/Canary` — เปิดด้วย chrome.exe/msedge.exe ไม่ได้/เสี่ยงข้ามเวอร์ชัน)
-- เรียง Local State แก้ล่าสุดก่อน → อ่านจำนวนโปรไฟล์ทีละตัว (0 = ข้าม) จนได้ 15 · item `{ id, path, display, browser, label, profiles, names (≤3), modified, running, added }` · `display` ย่อ `%LOCALAPPDATA%`/`%USERPROFILE%`
-- วัดจริง (เครื่องฟิวส์ 2026-12-17): สแกน 824 โฟลเดอร์ · เจอ 8 · ~1.3 วิ
+- เรียง Local State แก้ล่าสุดก่อน → อ่านจำนวนโปรไฟล์ทีละตัว (0 = ข้าม) เก็บได้ 40 · แสดง 15 · item `{ id, path, display, browser, label, profiles, names (≤3), modified, running, added, ignored }` · `display` ย่อ `%LOCALAPPDATA%`/`%USERPROFILE%`
+- วัดจริง (เครื่องฟิวส์ 2026-12-17): สแกน 824 โฟลเดอร์ · เจอ 8 · ~1.3 วิ · หลังย้ายเป็นเบื้องหลัง: 825 โฟลเดอร์ · 8 ตัว · สแกน 1.8 วิ (wall 2.1 วิ) · `/api/boot` ระหว่างนั้น median 21 ms สูงสุด 113 ms (ไม่รอการสแกน)
+
+**เพิ่มบอทใหม่อัตโนมัติ (auto-add · ค่าเริ่ม = เปิด)** — เจ้าของ: "ลงบอทตัวที่ 4 5 6 ต้องเพิ่มเองเหรอ ทำให้เข้าเองไม่ได้เหรอ"
+- ค้นเสร็จ + `auto:true` → เพิ่มทุกตัวที่ค้นเจอ (ตัวกรองเดียวกับค้นหา · มีโปรไฟล์ ≥ 1) ที่ยังไม่อยู่ในทะเบียน และ**ไม่อยู่ใน `ignored`** · ป้าย = กติกาเดียวกับ `label` ข้างบน · ชนกับป้ายที่มีแล้ว → `<แม่>/<ชื่อโฟลเดอร์>` (เช่น `my-bot/chrome-profile-2`) · ยังชน → เติม ` 2` · browser เดาแบบเดิม
+- ครบ 20 → ข้ามที่เหลือ + log `auto-add: n skipped (max 20 dirs)` · log `auto-add: n added (<id>,…)` (ไม่มีชื่อโฟลเดอร์)
+- **รายการข้าม:** ✕ เอาออก และ 🗑 ลบทิ้ง = จด path ลง `ignored` · เพิ่มกลับเอง (วาง path / ＋ เพิ่ม) = ลบออกจาก `ignored`
+- **แจ้งหน้าเว็บ:** server จำ id ที่เพิ่มไว้ในหน่วยความจำ → ส่ง `botNotice: { n, ids, labels, items }` **ครั้งเดียว** ไปกับคำตอบแรกที่ถามมา: `/api/boot` · `/api/profiles` · `/api/ping` · `/api/extra-dirs*` → หน้าเว็บรีโหลดรายชื่อ แล้ว toast 8 วิ "🤖 เจอบอทใหม่ n ตัว · <ป้าย ≤3>" + ปุ่ม "ดู" (เปิด modal) แทน toast "เจอโปรไฟล์ใหม่" · ไม่เพิ่ม polling: ping 30 วิเดิม (โหมดเบราว์เซอร์) + ถามครั้งเดียวหลังเปิดหน้า 24 วิ / หลังกด 🔄 7 วิ / หลังเปิดสวิตช์ 6 วิ · โหมด host ได้ตอนโฟกัสหน้าต่าง (รีโหลดเองอยู่แล้ว)
+- **สวิตช์:** `PUT /api/extra-dirs/auto { on }` (server เขียน extra-dirs.json เอง) · ปิด = ไม่ค้นเองเลย (กลับเป็นแบบกดค้นหาเอง) · เปิด = ค้นทันที
+
+**ลบบอททิ้งทั้งโฟลเดอร์ (🗑 · 2026-12-17)** — เจ้าของ: "บางทีก็เผลอสร้างผิดมา" · ต่างจาก ✕ (เอาออกจากรายการเฉยๆ)
+- `POST /api/delete-bot { id }` · **path มาจากทะเบียนเท่านั้น** (body มีแค่ id) · ไม่อยู่ในทะเบียน = 404 · ไม่ยอม (400): โฟลเดอร์หลัก Chrome/Edge (จริง+ทดสอบ) · ใต้ `data\` · โฟลเดอร์ที่ครอบ `data\`/`app\`/โฟลเดอร์หลัก/`%LOCALAPPDATA%`/`%APPDATA%`/`%USERPROFILE%` · ตื้นกว่า `X:\a\b` · โฟลเดอร์หายไปแล้ว (ให้กด ✕ แทน)
+- **กำลังใช้อยู่ = 409 `{ running:true }`:** `chrome.exe`/`msedge.exe` ตัวหลัก (ไม่มี `--type=`) ที่ `--user-data-dir` ชี้โฟลเดอร์นี้ (ตัวจับคู่เดียวกับข้อ 18 แต่เทียบ path นี้ · อ่าน command line ไม่ได้ = ถือว่าใช้อยู่) · เช็คก่อน + หลังเขียน meta · ย้ายไม่ได้ (ไฟล์ถูกเปิด) = 409 เหมือนกัน
+- ย้ายทั้งโฟลเดอร์ไป `data\trash\bot-<browser>-<id>-yyyyMMdd-HHmmss\ud\` + `meta.json` `{ kind:"bot", id, browser, label, path, profiles, deletedAt }` (ไดรฟ์เดียวกัน = rename ทันที · ข้ามไดรฟ์ = `Move-DirSafe` คัดลอก→เทียบจำนวน+ขนาด→ลบต้นทาง แบบข้อ 18 · โฟลเดอร์ใหญ่ข้ามไดรฟ์ server จะค้างระหว่างคัดลอก) · เก็บ **30 วัน** ล้างรอบเดียวกับข้อ 18 · แล้วเอาออกจากทะเบียน + จดลง `ignored` · `-DryRun` คืนแผนไม่ย้าย · แท็ก/โน้ตใน profiles.json ไม่ลบ (กู้คืนแล้ว id เดิม → กลับมาเอง)
+- **กู้คืน:** ⚙ → ถังขยะ (แถว "🤖 <ป้าย> · บอททั้งโฟลเดอร์ n โปรไฟล์" + path) หรือ toast เลิกทำ 10 วิ → `POST /api/restore-profile { trashId }` (server ส่งต่อ) · ที่เดิมมีไฟล์/โฟลเดอร์อยู่แล้ว = 409 ไม่ทับ · ทะเบียนเต็ม 20 = 400 · ย้ายกลับที่เดิม → ลงทะเบียนกลับ (ป้าย/browser เดิม) → ลบออกจาก `ignored`
+- ลบ**ทีละโปรไฟล์**ในโฟลเดอร์บอทยังทำไม่ได้ (ข้อจำกัดข้างบนเหมือนเดิม)
 
 **UI**
-- ⚙ → "🤖 เบราว์เซอร์อื่น / บอท (n)" (ทั้งโหมด host และเบราว์เซอร์) → modal: รายการปัจจุบัน (สลับ Chrome/Edge ด้วยไอคอน · ชื่อป้ายแก้ในแถว Enter/blur บันทึก Esc ยกเลิก · จำนวนโปรไฟล์ / ⚠ ไม่พบ · ✕ เอาออก = ยืนยันในแถว "ไฟล์ของบอทไม่ถูกแตะ") → ช่องวาง path + ＋ + ปุ่ม "ค้นหา" → กล่องผลค้นหา (ไอคอน browser · ชื่อ · ● เปิดอยู่ · path · n โปรไฟล์ · ใช้ล่าสุด · ＋ เพิ่ม / ✓) · เพิ่ม/เอาออก/แก้ → รีโหลดรายชื่อทันที
+- ⚙ → "🤖 เบราว์เซอร์อื่น / บอท (n)" (ทั้งโหมด host และเบราว์เซอร์) → modal: สวิตช์ "เพิ่มบอทใหม่อัตโนมัติ" (บนสุด · tooltip อธิบาย) → รายการปัจจุบัน (สลับ Chrome/Edge ด้วยไอคอน · ชื่อป้ายแก้ในแถว Enter/blur บันทึก Esc ยกเลิก · ป้าย "ใหม่" = เพิ่มเองเมื่อกี้ · จำนวนโปรไฟล์ / ⚠ ไม่พบ · ชี้แถวแล้วโผล่ ✕ เอาออก = ยืนยันในแถว "ไฟล์ของบอทไม่ถูกแตะ · ไม่เพิ่มกลับเองอีก" และ 🗑 "ลบบอทนี้ทิ้ง" = ยืนยันในแถวสีแดง: ป้าย · path · n โปรไฟล์ · "ย้ายทั้งโฟลเดอร์ลงถังขยะ กู้คืนได้ 30 วัน" · ได้ 409 = กล่องส้มข้อความเดียวกับ `RUN_NOTE` (Task Manager) + ปุ่ม "ลองอีกครั้ง") → ช่องวาง path + ＋ + ปุ่ม "ค้นหา" → กล่องล่าง: ผลค้นหา (ไอคอน browser · ชื่อ · ● เปิดอยู่ · path · n โปรไฟล์ · ใช้ล่าสุด · ＋ เพิ่ม / ✓ · ไม่รวมตัวที่เอาออกไว้) + หมวด "เอาออกไว้ · ไม่เพิ่มอัตโนมัติ (n)" (แสดงแม้ยังไม่กดค้นหา · ＋ เพิ่ม = เอากลับ · โฟลเดอร์หายแล้ว = "ไม่พบโฟลเดอร์แล้ว" ปุ่มกดไม่ได้) · เพิ่ม/เอาออก/แก้/ลบ → รีโหลดรายชื่อทันที · ลบเสร็จ toast 10 วิ "ลบบอท <ป้าย> แล้ว · อยู่ในถังขยะ 30 วัน · [เลิกทำ]"
 - แถวโปรไฟล์บอท: ป้าย `🤖 <label>` หลังชื่อ (tooltip = path) · ค้นด้วยชื่อป้ายได้ · ตัวกรอง browser มีปุ่ม 🤖 n (โผล่เมื่อมีโปรไฟล์บอท · settings `browser:"bot"`) · Chrome/Edge ยังนับรวมโปรไฟล์บอทตาม browser
 - `hub.profiles()` (แอปใน iframe) มี `src`
-- mock: ตัวอย่าง 2 โฟลเดอร์ (3 โปรไฟล์ 🤖) + ผลค้นหา 4 รายการ (path สมมติ) · `&bots=0` เริ่มแบบไม่มี
+- mock: ตัวอย่าง 2 โฟลเดอร์ (3 โปรไฟล์ 🤖) + ผลค้นหา 4 รายการ (path สมมติ) · `&bots=0` เริ่มแบบไม่มี · report-bot อยู่ใน "เอาออกไว้" · ค้นหา = pending ~1.2 วิ · กด 🔄 = จำลอง auto-add (line-helper) · `&botnew=1` = เปิดหน้ามาเจอ toast บอทใหม่ · my-bot "เปิดอยู่" → 🗑 ได้ 409
 
 **ทดสอบแล้ว (scratch · `-DryRun` · `WCRHUB_*_USERDATA` ชี้ scratch):** เพิ่ม: relative/UNC/ไม่มีโฟลเดอร์/ไม่มี Local State/โฟลเดอร์โปรไฟล์ข้างใน/User Data หลัก (จริง+ทดสอบ)/ใต้ data/browser ผิด/ชื่อยาว = 400 · ซ้ำ (ตัวพิมพ์ต่าง) = 409 · ครบ 20 = 400 · key เดิมไม่เปลี่ยน · key บอท + src + อีเมล · open DryRun ได้ `--user-data-dir` ถูก · src/browser/dir ผิด = 400 · ลบโปรไฟล์/ลบรหัส/หน้าตั้งค่า/สร้างโปรไฟล์ในโฟลเดอร์บอท = 400 · แก้ป้าย/browser · เอาออก (ไฟล์บอทไม่ถูกแตะ — mtime เดิมทุกไฟล์) · token ผิด 403 · ค้นหา %LOCALAPPDATA% จริง (อ่านอย่างเดียว) · พิมพ์ค้น 203 โปรไฟล์ median 7.8 ms
+
+**ทดสอบแล้ว — auto-add / ลบทิ้ง (2026-12-17 · scratch · `WCRHUB_*_USERDATA` + `WCRHUB_SCAN_ROOT` ชี้ scratch · สแกน 8,429 โฟลเดอร์ ~3.1 วิ):** เพิ่มเอง 3 ตัวที่ ~17.6 วิหลังเปิด (ข้าม `tmp-*` และโฟลเดอร์ 0 โปรไฟล์) · `botNotice` มากับ ping ครั้งเดียว ครั้งต่อไปไม่มี · ระหว่างสแกน `/api/boot` 126 ครั้ง สูงสุด 87 ms (ปกติ ~15–20 ms) · ✕ → path ลง `ignored` · กดค้นหา (auto เปิด) ไม่เพิ่มกลับ (`ignored:true`) · ＋ เพิ่มเอง → ออกจาก `ignored` · กด 🔄 ภายใน 60 วิ = ข้าม · หลัง 60 วิ = ค้น · 24 ตัว: เพิ่ม 17 จนครบ 20 ข้าม 3 (log) · สวิตช์ปิด (ไฟล์ `auto:false`) → กด 🔄 หลัง 60 วิ ไม่ค้น ไม่เพิ่ม · เปิดกลับ = ค้นทันที เพิ่มตัวใหม่ 1 ไม่เพิ่มตัวที่ ✕ · body ผิด 400 · token ผิด 403 · ลบทิ้ง: id ผิด 400 · id ไม่มี 404 · ลบโปรไฟล์ในโฟลเดอร์บอท 400 · process ปลอมชื่อ `chrome.exe` (สำเนา powershell.exe ใน scratch) ที่ `--user-data-dir="<โฟลเดอร์บอท>"` → 409 ไฟล์ไม่ถูกแตะ · ปิดแล้วลบ → 200 โฟลเดอร์ทั้งก้อน (รวมไฟล์ข้างใน) อยู่ใน `trash\bot-…\ud` · หลุดจากทะเบียน · ลง `ignored` · ถังขยะแสดง type bot 30 วัน · กู้คืนตอนที่เดิมมีโฟลเดอร์ = 409 · ลบโฟลเดอร์นั้นแล้วกู้ = 200 ไฟล์กลับที่เดิม ลงทะเบียนกลับ ออกจาก `ignored` โปรไฟล์บอทกลับมาในรายการ · ลงทะเบียนโฟลเดอร์ scratch ที่ครอบ `data\` แล้วสั่งลบ = 400 ไม่มีอะไรย้าย · ไม่ได้ทดสอบ: ย้ายข้ามไดรฟ์ (ใช้ `Move-DirSafe` เดิมของข้อ 18)
 
 ## 15. ห้ามทำ (ทุก agent)
 - ห้ามสร้าง/แก้ไฟล์นอกโฟลเดอร์ของตัวเองใน `chrome-hub\` (ยกเว้นโฟลเดอร์ทดสอบใน scratchpad ที่ได้รับ)

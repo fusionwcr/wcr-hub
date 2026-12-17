@@ -7,7 +7,8 @@
   -HostPid = โหมดหน้าต่างลอย (§16): WcrHub.exe อ่านบรรทัด URL= จาก stdout · server ดับเมื่อ host หาย
   ทดสอบ fallback แบบ TcpListener: ตั้ง env WCRHUB_FORCE_TCP=1 ก่อนรัน
   ทดสอบสร้าง/ลบโปรไฟล์กับ user-data-dir ชั่วคราว: env WCRHUB_CHROME_USERDATA / WCRHUB_EDGE_USERDATA = โฟลเดอร์ (DESIGN §18)
-  โฟลเดอร์ user-data-dir เพิ่มเติม (บอท): data\extra-dirs.json + /api/extra-dirs* (DESIGN §21 · อ่าน/เปิดได้อย่างเดียว)
+  โฟลเดอร์ user-data-dir เพิ่มเติม (บอท): data\extra-dirs.json + /api/extra-dirs* (DESIGN §21 · อ่าน/เปิดได้อย่างเดียว · ค้นหา+เพิ่มเองเบื้องหลัง · 🗑 ย้ายทั้งโฟลเดอร์ลงถังขยะ)
+  ทดสอบค้นหาโฟลเดอร์บอท: env WCRHUB_SCAN_ROOT = โฟลเดอร์ที่จะสแกนแทน %LOCALAPPDATA%
 #>
 [CmdletBinding()]
 param(
@@ -356,6 +357,9 @@ $script:ExtraMax = 20
 $script:ExtraIdRx = '^[0-9a-f]{10}\z'
 $script:Extra = $null
 $script:ExtraById = @{}
+$script:ExtraAuto = $true                                            # เพิ่มบอทใหม่อัตโนมัติ (ค่าเริ่ม = เปิด)
+$script:ExtraIgnored = [System.Collections.Generic.List[string]]::new()   # path ที่ผู้ใช้เอาออก (✕/ลบทิ้ง) → auto-add ไม่เพิ่มกลับ
+$script:IgnoredMax = 200
 $script:LabelBad = [regex]::new('[\p{Cc}]')
 
 function Get-ExtraId([string]$full) {
@@ -425,16 +429,63 @@ function Initialize-Extra {
       $list.Add([ordered]@{ id = $xid; label = ([string]$lb).Trim(); path = $full; browser = $xb })
     }
   }
+  $script:ExtraAuto = $true
+  $script:ExtraIgnored.Clear()
+  if ($o -is [Collections.IDictionary]) {
+    if ($o['auto'] -is [bool]) { $script:ExtraAuto = [bool]$o['auto'] }
+    if ($o['ignored'] -is [Collections.IList] -and -not ($o['ignored'] -is [string])) {
+      $igIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+      foreach ($ig in $o['ignored']) {
+        if ($script:ExtraIgnored.Count -ge $script:IgnoredMax) { break }
+        if (-not ($ig -is [string])) { continue }
+        $igFull = ConvertTo-ExtraPath $ig
+        if ($null -ne $igFull -and $igIds.Add((Get-ExtraId $igFull))) { $script:ExtraIgnored.Add($igFull) }
+      }
+    }
+  }
   $script:Extra = $list
   Update-ExtraIndex
 }
 function Save-Extra {
   $arr = [System.Collections.Generic.List[object]]::new()
   foreach ($x in $script:Extra) { $arr.Add([ordered]@{ id = [string]$x.id; label = [string]$x.label; path = [string]$x.path; browser = [string]$x.browser }) }
-  Write-AtomicText $script:ExtraPath (ConvertTo-HubJson ([ordered]@{ version = 1; items = $arr.ToArray() })) $false
+  Write-AtomicText $script:ExtraPath (ConvertTo-HubJson ([ordered]@{ version = 1; auto = [bool]$script:ExtraAuto; items = $arr.ToArray(); ignored = [string[]]$script:ExtraIgnored.ToArray() })) $false
   Update-ExtraIndex
   $script:ProfMemo = @{ Sig = $null; Json = $null }
   $script:Pw.Dirty = $true
+}
+# รายการที่ไม่ให้ auto-add เพิ่มกลับ (เทียบด้วย id = path ตัวพิมพ์เล็ก)
+function Find-ExtraIgnored([string]$xid) {
+  for ($i = 0; $i -lt $script:ExtraIgnored.Count; $i++) { if ((Get-ExtraId $script:ExtraIgnored[$i]) -ceq $xid) { return $i } }
+  return -1
+}
+function Add-ExtraIgnored([string]$full) {
+  if ((Find-ExtraIgnored (Get-ExtraId $full)) -ge 0) { return }
+  if ($script:ExtraIgnored.Count -ge $script:IgnoredMax) { $script:ExtraIgnored.RemoveAt(0) }
+  $script:ExtraIgnored.Add($full)
+}
+function Remove-ExtraIgnored([string]$xid) {
+  $ix = Find-ExtraIgnored $xid
+  if ($ix -ge 0) { $script:ExtraIgnored.RemoveAt($ix); return $true }
+  return $false
+}
+function Get-ExtraIgnoredOut {
+  $out = [System.Collections.Generic.List[object]]::new()
+  foreach ($igp in $script:ExtraIgnored) {
+    $gb = 'chrome'; if ($igp.IndexOf('edge', [StringComparison]::OrdinalIgnoreCase) -ge 0) { $gb = 'edge' }
+    $out.Add([ordered]@{ id = [string](Get-ExtraId $igp); path = [string]$igp; display = [string](Get-DisplayPath $igp); label = [string](Get-ExtraLabel $igp); browser = $gb; exists = [bool][IO.Directory]::Exists($igp) })
+  }
+  return , ($out.ToArray())
+}
+# คำตอบมาตรฐานของ /api/extra-dirs* : { ok?, items, auto, ignored, ...เพิ่มเติม }
+function New-ExtraResp($more) {
+  Initialize-Extra
+  $o = [ordered]@{}
+  if ($null -ne $more) { foreach ($k in $more.Keys) { $o[$k] = $more[$k] } }
+  $o.items = (Get-ExtraOut); $o.auto = [bool]$script:ExtraAuto; $o.ignored = (Get-ExtraIgnoredOut)
+  $nt = Get-BotNotice
+  if ($null -ne $nt) { $o.botNotice = $nt }
+  return (New-JsonObjResp 200 $o)
 }
 # source key → @{ Sk; Bn; UserData; Src } · ไม่รู้จัก = $null
 function Resolve-Source([string]$sk) {
@@ -512,9 +563,10 @@ function Invoke-ExtraAdd($req) {
   elseif (-not (Test-ExtraLabel $lb)) { return (New-ErrResp 400 'ชื่อเรียกต้องยาว 1–40 ตัว') }
   $item = [ordered]@{ id = $xid; label = ([string]$lb).Trim(); path = $full; browser = [string]$xb }
   $script:Extra.Add($item)
+  [void](Remove-ExtraIgnored $xid)   # เพิ่มกลับเอง = เลิกข้าม
   Save-Extra
   Write-HubLog ("extra-dir add $xid ($xb, $($info.N) profiles)")
-  return (New-JsonObjResp 200 ([ordered]@{ ok = $true; id = $xid; items = (Get-ExtraOut) }))
+  return (New-ExtraResp ([ordered]@{ ok = $true; id = $xid }))
 }
 # PUT /api/extra-dirs/<id> { label?, browser? } · DELETE /api/extra-dirs/<id> (เอาออกจากรายการเท่านั้น · ไม่แตะโฟลเดอร์)
 function Invoke-ExtraItem($req, [string]$xid) {
@@ -523,13 +575,9 @@ function Invoke-ExtraItem($req, [string]$xid) {
   $x = $script:ExtraById[$xid]
   if ($null -eq $x) { return (New-ErrResp 404 'ไม่พบโฟลเดอร์นี้ในรายการ') }
   if ($req.Method -eq 'DELETE') {
-    [void]$script:Extra.Remove($x)
-    Save-Extra
-    $lsp = [IO.Path]::Combine([string]$x.path, 'Local State')
-    $script:LsMem.Remove($lsp)
-    Initialize-Cache; if ($script:Cache['ls'].ContainsKey($lsp)) { [void]$script:Cache['ls'].Remove($lsp); $script:CacheDirty = $true; Save-Cache }
-    Write-HubLog "extra-dir remove $xid"
-    return (New-JsonObjResp 200 ([ordered]@{ ok = $true; items = (Get-ExtraOut) }))
+    Remove-ExtraEntry $x
+    Write-HubLog "extra-dir remove $xid (ignored for auto-add)"
+    return (New-ExtraResp ([ordered]@{ ok = $true }))
   }
   if ($req.Method -ne 'PUT') { return (New-ErrResp 405 'method ไม่รองรับ') }
   $j = Read-BodyJson $req
@@ -543,10 +591,20 @@ function Invoke-ExtraItem($req, [string]$xid) {
   if ($null -ne $nb) { $x.browser = [string]$nb }
   Save-Extra
   Write-HubLog "extra-dir update $xid"
-  return (New-JsonObjResp 200 ([ordered]@{ ok = $true; items = (Get-ExtraOut) }))
+  return (New-ExtraResp ([ordered]@{ ok = $true }))
+}
+# เอาออกจากทะเบียน + จดลงรายการข้าม (auto-add ไม่เพิ่มกลับ) + ล้างแคช Local State ของโฟลเดอร์นั้น · ไม่แตะไฟล์ของบอท
+function Remove-ExtraEntry($x) {
+  [void]$script:Extra.Remove($x)
+  Add-ExtraIgnored ([string]$x.path)
+  Save-Extra
+  $lsp = [IO.Path]::Combine([string]$x.path, 'Local State')
+  $script:LsMem.Remove($lsp)
+  Initialize-Cache; if ($script:Cache['ls'].ContainsKey($lsp)) { [void]$script:Cache['ls'].Remove($lsp); $script:CacheDirty = $true; Save-Cache }
 }
 
-# GET /api/extra-dirs/suggest — ค้นตอนกดปุ่มเท่านั้น (ไม่ทำตอนเปิดโปรแกรม) · จำกัดเวลา ~5 วิ · โฟลเดอร์ที่อ่านไม่ได้ข้ามเงียบ
+# ค้นหาโฟลเดอร์บอท (§21) — ทำเบื้องหลังใน runspace แยก: ~15 วิหลังเปิด server · กด 🔄/F5 (ไม่ถี่กว่านาทีละครั้ง) · กด "ค้นหา"
+#  จำกัดเวลา ~5 วิ · โฟลเดอร์ที่อ่านไม่ได้ข้ามเงียบ · ผลใหม่ + เปิด "เพิ่มอัตโนมัติ" = เพิ่มเข้าทะเบียนเอง (ยกเว้นที่ผู้ใช้เอาออก)
 #  1) โฟลเดอร์ใต้ %LOCALAPPDATA% ลึกไม่เกิน 3 ชั้นที่มีไฟล์ Local State (ไม่ลงไปในโฟลเดอร์ที่เจอแล้ว · ไม่ตาม junction)
 #  2) --user-data-dir ของ chrome.exe / msedge.exe ตัวหลัก (ไม่มี --type=) ที่รันอยู่ — นอก LOCALAPPDATA ก็ได้
 #  ตัดทิ้ง: โฟลเดอร์หลัก · data\ ของ WCR Hub · LOCALAPPDATA\Temp · EBWebView · Microsoft\Copilot · ชื่อชั้นที่ดูเป็นของชั่วคราว/เทส
@@ -577,19 +635,31 @@ function Test-SugSkipPath([string]$full) {
   }
   return $false
 }
-function Get-SuggestJson {
+# ---------- ค้นหาเบื้องหลัง (DESIGN §21 · runspace แยก) ----------
+#  สแกนดิสก์/WMI ใน runspace ของตัวเอง → server ตอบ request ได้ตลอด (เดิมบล็อก 1–5 วิ)
+#  ส่งเข้า = $cfg (ข้อความ + regex ที่อ่านอย่างเดียว) · runspace คืน hashtable ก้อนใหม่ → main loop รับผลตอน IsCompleted แล้วทำต่อเองทั้งหมด
+#  ไม่มีตัวแปรใช้ร่วมกันระหว่าง 2 thread · runspace เปิดตอนเริ่มค้น ปิดเมื่อเสร็จ (ไม่ค้าง RAM)
+#  ฟังก์ชันที่ runspace ใช้ = สำเนาข้อความของฟังก์ชันชุดเดียวกับ server (ไม่มีโค้ดซ้ำ)
+$script:SugFnNames = @('Test-UnderPath', 'ConvertTo-ExtraPath', 'Test-ProtectedUd', 'Test-SugSkipName', 'Test-SugSkipPath', 'Get-UdFromCmd', 'Read-SharedText', 'Initialize-Json', 'Read-UdInfo')
+$script:SugWorker = {
+  $script:Utf8 = [System.Text.UTF8Encoding]::new($false)
+  $script:Js = $null
+  $script:LabelBad = $cfg.LabelBad; $script:SugJunkRx = $cfg.JunkRx; $script:SugVendorRx = $cfg.VendorRx; $script:SugChannelRx = $cfg.ChannelRx
+  $script:DefaultUd = @{ chrome = $cfg.DefChrome; edge = $cfg.DefEdge }
+  $script:Browsers = @{ chrome = @{ UserData = $cfg.UdChrome }; edge = @{ UserData = $cfg.UdEdge } }
+  $DataRoot = $cfg.DataRoot
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $scanMs = 3800; $allMs = 5000
-  Initialize-Extra
   $cands = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
   $truncated = $false; $scanned = 0
-  # 2) process ที่รันอยู่ก่อน (เร็ว · รู้ browser แน่นอน)
+  $notes = [System.Collections.Generic.List[string]]::new()
+  # 2) --user-data-dir ของ process ที่รันอยู่ก่อน (เร็ว · รู้ browser แน่นอน)
   foreach ($pn in @('chrome', 'edge')) {
-    $exeName = $script:ProcName[$pn]
-    $cnt = 0; $ps = [Diagnostics.Process]::GetProcessesByName($exeName); $cnt = $ps.Count; foreach ($p in $ps) { $p.Dispose() }
+    $exeName = 'chrome'; if ($pn -eq 'edge') { $exeName = 'msedge' }
+    $procs = [Diagnostics.Process]::GetProcessesByName($exeName); $cnt = $procs.Count; foreach ($p in $procs) { $p.Dispose() }
     if ($cnt -eq 0) { continue }
     try {
-      if (-not $script:MgmtLoaded) { [void][Reflection.Assembly]::Load('System.Management, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a'); $script:MgmtLoaded = $true }
+      [void][Reflection.Assembly]::Load('System.Management, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')
       $q = [System.Management.ManagementObjectSearcher]::new("SELECT CommandLine FROM Win32_Process WHERE Name='$exeName.exe'")
       try {
         foreach ($mo in $q.Get()) {
@@ -599,13 +669,14 @@ function Get-SuggestJson {
           if (-not $u) { continue }
           $full = ConvertTo-ExtraPath $u
           if ($null -eq $full -or (Test-SugSkipPath $full)) { continue }
+          if ($cfg.ProcRoot -and -not (Test-UnderPath $full $cfg.ProcRoot)) { continue }   # ทดสอบ: เฉพาะใต้รากที่ชี้
           if (-not $cands.ContainsKey($full)) { $cands[$full] = @{ Browser = $pn; Running = $true } } else { $cands[$full].Running = $true }
         }
       } finally { $q.Dispose() }
-    } catch { Write-HubLog ('suggest: process scan failed ' + $_.Exception.Message) }
+    } catch { $notes.Add('process scan failed ' + $_.Exception.Message) }
   }
   # 1) สแกนใต้ LOCALAPPDATA (BFS 3 ชั้น)
-  $root = ([string]$env:LOCALAPPDATA).TrimEnd('\')
+  $root = [string]$cfg.Root
   if ($root -and [IO.Directory]::Exists($root)) {
     $level = [System.Collections.Generic.List[object]]::new()
     $level.Add(@([IO.DirectoryInfo]::new($root), ''))
@@ -637,7 +708,7 @@ function Get-SuggestJson {
       $level = $next
     }
   }
-  # เรียงตามเวลาแก้ Local State ล่าสุดก่อน แล้วอ่านจำนวนโปรไฟล์ทีละตัวจนได้ 15 (ไม่มีโปรไฟล์ = ข้าม)
+  # เรียงตามเวลาแก้ Local State ล่าสุดก่อน แล้วอ่านจำนวนโปรไฟล์ทีละตัว (ไม่มีโปรไฟล์ = ข้าม)
   $rows = [System.Collections.Generic.List[object]]::new()
   foreach ($k in $cands.Keys) {
     $mt = [long]0
@@ -647,20 +718,181 @@ function Get-SuggestJson {
   $rows.Sort([Comparison[object]] { param($a, $b) ([long]$b[1]).CompareTo([long]$a[1]) })
   $items = [System.Collections.Generic.List[object]]::new()
   foreach ($r in $rows) {
-    if ($items.Count -ge 15) { break }
+    if ($items.Count -ge [int]$cfg.MaxItems) { break }
     if ($sw.ElapsedMilliseconds -gt $allMs) { $truncated = $true; break }
     $full = [string]$r[0]; $cv = $cands[$full]
     $info = $null
     try { $info = Read-UdInfo $full } catch { }
     if ($null -eq $info -or -not $info.Ok -or $info.N -lt 1) { continue }
+    $items.Add(@{ Path = $full; Browser = [string]$cv.Browser; Running = [bool]$cv.Running; N = [int]$info.N; Names = [string[]]$info.Names; Mtime = [long]$info.Mtime })
+  }
+  @{ Items = $items.ToArray(); Scanned = [int]$scanned; Candidates = [int]$cands.Count; Ms = [long]$sw.ElapsedMilliseconds; Truncated = [bool]$truncated; Notes = $notes.ToArray() }
+}
+
+# สถานะการค้น · ใช้จาก main thread เท่านั้น
+$script:SugInitialMs = 15000      # ค้นอัตโนมัติครั้งแรก ~15 วิหลังเปิด server
+$script:SugThrottleMs = 60000     # ค้นอัตโนมัติ (กด 🔄/F5) ไม่ถี่กว่านาทีละครั้ง
+$script:SugFreshMs = 10000        # กด "ค้นหา" ซ้ำภายใน 10 วิ = ใช้ผลเดิม
+$script:SugMaxShow = 15
+$script:SugRoot = ([string]$env:LOCALAPPDATA).TrimEnd('\'); $script:SugProcRoot = $null
+# ทดสอบเท่านั้น: WCRHUB_SCAN_ROOT = สแกนใต้โฟลเดอร์นี้แทน %LOCALAPPDATA% · process ที่รันอยู่นับเฉพาะ path ใต้โฟลเดอร์นี้ (ไม่ดึงบอทจริงเข้ามา)
+$sugRootOv = [Environment]::GetEnvironmentVariable('WCRHUB_SCAN_ROOT')
+if ($sugRootOv) { $script:SugRoot = [IO.Path]::GetFullPath($sugRootOv).TrimEnd('\'); $script:SugProcRoot = $script:SugRoot; Write-HubLog ('TEST override scan root=' + $script:SugRoot) }
+$script:Sug = @{ Phase = 'idle'; Rs = $null; Ps = $null; H = $null; Why = $null; Want = $null; LastStart = [long]-1; InitDone = $false; Result = $null; Notice = $null; Text = $null; Sw = $null }
+
+# ขอให้ค้น · $auto = มาจากระบบ (เปิดโปรแกรม/รีโหลด): ต้องเปิด "เพิ่มอัตโนมัติ" + ห่างครั้งก่อน ≥ 60 วิ
+function Request-SugScan([string]$why, [bool]$auto) {
+  $sg = $script:Sug
+  if ($sg.Phase -ne 'idle' -or $null -ne $sg.Want) { return }
+  if ($auto) {
+    Initialize-Extra
+    if (-not $script:ExtraAuto) { return }
+    if ($sg.LastStart -ge 0 -and ($script:T0.ElapsedMilliseconds - $sg.LastStart) -lt $script:SugThrottleMs) {
+      Write-HubLog ("auto-scan skipped ($why): last scan " + [int](($script:T0.ElapsedMilliseconds - $sg.LastStart) / 1000) + 's ago'); return
+    }
+  }
+  $sg.Want = $why
+}
+function Stop-SugRunspace {
+  $sg = $script:Sug
+  if ($null -ne $sg.Ps) { try { $sg.Ps.Dispose() } catch { }; $sg.Ps = $null }
+  if ($null -ne $sg.Rs) { try { $sg.Rs.Dispose() } catch { }; $sg.Rs = $null }
+  $sg.H = $null; $sg.Phase = 'idle'
+}
+function Start-SugScan {
+  $sg = $script:Sug
+  $sg.Why = $sg.Want; $sg.Want = $null
+  $sg.LastStart = $script:T0.ElapsedMilliseconds; $sg.Sw = [Diagnostics.Stopwatch]::StartNew()
+  try {
+    if ($null -eq $sg.Text) {
+      $tb = [System.Text.StringBuilder]::new()
+      [void]$tb.Append("param(`$cfg)`n")
+      foreach ($fn in $script:SugFnNames) { [void]$tb.Append("function $fn {`n").Append($ExecutionContext.InvokeCommand.GetCommand($fn, [Management.Automation.CommandTypes]::Function).Definition).Append("`n}`n") }
+      [void]$tb.Append($script:SugWorker.ToString())
+      $sg.Text = $tb.ToString()
+    }
+    $sg.Rs = [runspacefactory]::CreateRunspace([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
+    $sg.Rs.OpenAsync()   # เปิดบน thread อื่น · main loop เช็คสถานะรอบถัดไป
+    $sg.Phase = 'opening'
+  } catch { Write-HubLog ('suggest: runspace failed ' + $_.Exception.Message); Stop-SugRunspace }
+}
+function Invoke-SugBegin {
+  $sg = $script:Sug
+  $cfg = @{
+    Root = $script:SugRoot; ProcRoot = $script:SugProcRoot; DataRoot = $DataRoot; MaxItems = 40
+    DefChrome = [string]$script:DefaultUd.chrome; DefEdge = [string]$script:DefaultUd.edge
+    UdChrome = [string]$script:Browsers.chrome.UserData; UdEdge = [string]$script:Browsers.edge.UserData
+    LabelBad = $script:LabelBad; JunkRx = $script:SugJunkRx; VendorRx = $script:SugVendorRx; ChannelRx = $script:SugChannelRx
+  }
+  $sg.Ps = [powershell]::Create(); $sg.Ps.Runspace = $sg.Rs
+  [void]$sg.Ps.AddScript($sg.Text).AddArgument($cfg)
+  $sg.H = $sg.Ps.BeginInvoke()
+  $sg.Phase = 'running'
+}
+function Complete-SugScan {
+  $sg = $script:Sug
+  $res = $null
+  try {
+    $out = $sg.Ps.EndInvoke($sg.H)
+    if ($out.Count -gt 0) { $res = $out[$out.Count - 1]; if ($res -is [psobject]) { $res = $res.psobject.BaseObject } }
+    foreach ($er in $sg.Ps.Streams.Error) { Write-HubLog ('suggest(bg) error: ' + $er.ToString()) }
+  } catch { Write-HubLog ('suggest(bg) failed: ' + $_.Exception.Message) }
+  $wall = [long]0; if ($null -ne $sg.Sw) { $wall = $sg.Sw.ElapsedMilliseconds }
+  Stop-SugRunspace
+  $now = [long][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  if (-not ($res -is [hashtable])) { $sg.Result = @{ Items = @(); Scanned = 0; Candidates = 0; Ms = $wall; Truncated = $false; At = $now; Failed = $true }; return }
+  foreach ($nt in @($res.Notes)) { Write-HubLog ('suggest(bg): ' + $nt) }
+  $sg.Result = @{ Items = @($res.Items); Scanned = [int]$res.Scanned; Candidates = [int]$res.Candidates; Ms = [long]$res.Ms; Truncated = [bool]$res.Truncated; At = $now; Failed = $false }
+  Write-HubLog ("suggest(bg/$($sg.Why)): $($res.Scanned) dirs, $($res.Candidates) candidates, $(@($res.Items).Count) usable, scan $($res.Ms)ms, wall ${wall}ms, truncated=$($res.Truncated)")
+  Initialize-Extra
+  if ($script:ExtraAuto) { Invoke-AutoAdd }
+}
+# ชื่อป้ายของบอทที่เพิ่มเอง: แบบเดียวกับ Get-ExtraLabel · ชนกับป้ายที่มีอยู่ (เช่น my-bot\chrome-profile กับ my-bot\chrome-profile-2)
+#  → "<แม่>/<ชื่อโฟลเดอร์>" · ยังชน → เติม " 2", " 3" … (ผู้ใช้แก้ป้ายเองได้ทีหลัง)
+function Get-AutoLabel([string]$full) {
+  $taken = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach ($x in $script:Extra) { [void]$taken.Add(([string]$x.label).Trim()) }
+  $lb = Get-ExtraLabel $full
+  if (-not $taken.Contains($lb)) { return $lb }
+  $leaf = [IO.Path]::GetFileName($full); $par = [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($full))
+  if ($leaf -ine $lb -and $par) { $lb = $par + '/' + $leaf }
+  if ($lb.Length -gt 40) { $lb = $lb.Substring(0, 40) }
+  $base = $lb; $n = 2
+  while ($taken.Contains($lb) -and $n -lt 100) { $sfx = ' ' + $n; $lb = $base.Substring(0, [Math]::Min($base.Length, 40 - $sfx.Length)) + $sfx; $n++ }
+  return $lb
+}
+# เพิ่มทุกโฟลเดอร์ที่ค้นเจอ (ยังไม่อยู่ในทะเบียน · ไม่อยู่ในรายการข้าม) · ครบ 20 = ข้ามที่เหลือ (log)
+function Invoke-AutoAdd {
+  $sg = $script:Sug
+  $added = [System.Collections.Generic.List[string]]::new(); $capSkip = 0
+  foreach ($it in $sg.Result.Items) {
+    $full = [string]$it.Path
+    if (Test-ProtectedUd $full) { continue }
     $xid = Get-ExtraId $full
-    $items.Add([ordered]@{
-        id = $xid; path = $full; display = [string](Get-DisplayPath $full); browser = [string]$cv.Browser; label = [string](Get-ExtraLabel $full)
-        profiles = [int]$info.N; names = [string[]]$info.Names; modified = [long]$info.Mtime; running = [bool]$cv.Running; added = [bool]$script:ExtraById.ContainsKey($xid)
+    if ($script:ExtraById.ContainsKey($xid) -or (Find-ExtraIgnored $xid) -ge 0) { continue }
+    if (-not [IO.Directory]::Exists($full)) { continue }
+    if ($script:Extra.Count -ge $script:ExtraMax) { $capSkip++; continue }
+    $item = [ordered]@{ id = $xid; label = [string](Get-AutoLabel $full); path = $full; browser = [string]$it.Browser }
+    $script:Extra.Add($item); $script:ExtraById[$xid] = $item; $added.Add($xid)
+  }
+  if ($capSkip -gt 0) { Write-HubLog "auto-add: $capSkip skipped (max $($script:ExtraMax) dirs)" }
+  if ($added.Count -eq 0) { return }
+  Save-Extra
+  Write-HubLog ("auto-add: $($added.Count) added (" + ($added -join ',') + ')')
+  if ($null -eq $sg.Notice) { $sg.Notice = [System.Collections.Generic.List[string]]::new() }
+  foreach ($a in $added) { if (-not $sg.Notice.Contains($a)) { $sg.Notice.Add($a) } }
+}
+# แจ้งหน้าเว็บว่า auto-add เพิ่มบอทใหม่ · ส่งครั้งเดียว (ไปกับ boot / profiles / ping / extra-dirs ที่ถามมาก่อน) แล้วล้าง
+function Get-BotNotice {
+  $sg = $script:Sug
+  if ($null -eq $sg.Notice -or $sg.Notice.Count -eq 0) { return $null }
+  $ids = $sg.Notice; $sg.Notice = $null
+  Initialize-Extra
+  $keep = [System.Collections.Generic.List[string]]::new(); $labels = [System.Collections.Generic.List[string]]::new()
+  foreach ($nid in $ids) { $x = $script:ExtraById[$nid]; if ($null -ne $x) { $keep.Add($nid); $labels.Add([string]$x.label) } }
+  if ($keep.Count -eq 0) { return $null }
+  return @{ n = [int]$keep.Count; ids = [string[]]$keep.ToArray(); labels = [string[]]$labels.ToArray(); items = (Get-ExtraOut) }
+}
+# เรียกจาก loop หลักทุกรอบ · คืนเวลารอ (ms) ของรอบถัดไป
+function Invoke-SugIdle {
+  $sg = $script:Sug
+  if ($sg.Phase -eq 'opening') {
+    $st = [string]$sg.Rs.RunspaceStateInfo.State
+    if ($st -eq 'Opened') { Invoke-SugBegin; return 100 }
+    if ($st -eq 'Broken' -or $st -eq 'Closed') { Write-HubLog ('suggest: runspace ' + $st + ' ' + $sg.Rs.RunspaceStateInfo.Reason); Stop-SugRunspace; return 1000 }
+    return 50
+  }
+  if ($sg.Phase -eq 'running') {
+    if ($sg.H.IsCompleted) { Complete-SugScan; return 50 }
+    return 100
+  }
+  if (-not $sg.InitDone -and $script:T0.ElapsedMilliseconds -ge $script:SugInitialMs) { $sg.InitDone = $true; Request-SugScan 'start' $true }
+  if ($null -ne $sg.Want) { Start-SugScan; return 50 }
+  return 1000
+}
+# GET /api/extra-dirs/suggest[?fresh=1] — ผลล่าสุดจากการค้นเบื้องหลัง · ยังไม่มี/fresh เก่ากว่า 10 วิ = เริ่มค้น → { pending:true } (หน้าเว็บถามซ้ำ)
+function Get-SuggestResp($req) {
+  $fresh = [regex]::IsMatch([string]$req.Raw, '[?&]fresh=1(?:&|#|\z)')
+  $sg = $script:Sug
+  if ($sg.Phase -eq 'idle' -and $null -eq $sg.Want) {
+    $age = [long]::MaxValue
+    if ($null -ne $sg.Result) { $age = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$sg.Result.At }
+    if ($null -eq $sg.Result -or ($fresh -and $age -gt $script:SugFreshMs)) { Request-SugScan 'manual' $false }
+  }
+  if ($sg.Phase -ne 'idle' -or $null -ne $sg.Want) { return (New-ExtraResp ([ordered]@{ pending = $true })) }
+  Initialize-Extra
+  $list = [System.Collections.Generic.List[object]]::new()
+  foreach ($it in $sg.Result.Items) {
+    if ($list.Count -ge $script:SugMaxShow) { break }
+    $full = [string]$it.Path; $xid = Get-ExtraId $full
+    $list.Add([ordered]@{
+        id = $xid; path = $full; display = [string](Get-DisplayPath $full); browser = [string]$it.Browser; label = [string](Get-ExtraLabel $full)
+        profiles = [int]$it.N; names = [string[]]$it.Names; modified = [long]$it.Mtime; running = [bool]$it.Running
+        added = [bool]$script:ExtraById.ContainsKey($xid); ignored = [bool]((Find-ExtraIgnored $xid) -ge 0)
       })
   }
-  Write-HubLog ("suggest: $scanned dirs, $($cands.Count) candidates, $($items.Count) shown, $($sw.ElapsedMilliseconds)ms, truncated=$truncated")
-  return (ConvertTo-HubJson ([ordered]@{ items = $items.ToArray(); scanned = [int]$scanned; candidates = [int]$cands.Count; ms = [long]$sw.ElapsedMilliseconds; truncated = [bool]$truncated }))
+  $r = $sg.Result
+  return (New-ExtraResp ([ordered]@{ pending = $false; sug = [ordered]@{ items = $list.ToArray(); scanned = [int]$r.Scanned; candidates = [int]$r.Candidates; ms = [long]$r.Ms; truncated = [bool]$r.Truncated; failed = [bool]$r.Failed; at = [long]$r.At } }))
 }
 
 # คืน @{ M; Entries; Dirs; UserData } หรือ $null ถ้าไม่มี Local State
@@ -892,6 +1124,8 @@ function Get-BootJson {
   [void]$sb.Append(',"browsers":').Append($script:Js.Serialize($br))
   [void]$sb.Append(',"profiles":').Append($prof)
   [void]$sb.Append(',"extraDirs":').Append($script:Js.Serialize((Get-ExtraOut)))
+  $bnt = Get-BotNotice
+  if ($null -ne $bnt) { [void]$sb.Append(',"botNotice":').Append($script:Js.Serialize($bnt)) }
   [void]$sb.Append(',"data":').Append((Get-DataText))
   [void]$sb.Append(',"settings":').Append((Get-SettingsText))
   [void]$sb.Append(',"themes":').Append($script:Js.Serialize((Get-ThemeList)))
@@ -1121,7 +1355,7 @@ function Invoke-NewProfile($req) {
 #  Chrome/Edge ถือ Local State ไว้ในหน่วยความจำแล้วเขียนทับตอนรัน → แก้ตอนรัน = ถูกเขียนทับ/พัง
 # =====================================================================
 $script:TrashDir = [IO.Path]::Combine($DataRoot, 'trash')
-$script:TrashIdRx = '^(pw-)?(chrome|edge)-[A-Za-z0-9_.-]{1,80}-\d{8}-\d{6}(-\d{1,3})?\z'   # pw- = สำรองไฟล์รหัสที่เซฟ (ข้อ 20)
+$script:TrashIdRx = '^(pw-|bot-)?(chrome|edge)-[A-Za-z0-9_.-]{1,80}-\d{8}-\d{6}(-\d{1,3})?\z'   # pw- = สำรองไฟล์รหัสที่เซฟ (ข้อ 20) · bot- = โฟลเดอร์บอททั้งก้อน (ข้อ 21)
 $script:TrashDays = 30
 $script:PwTrashDays = 7     # สำรองรหัสที่เซฟ (มีรหัสที่เข้ารหัสอยู่ข้างใน) → เก็บสั้นกว่า
 function Get-TrashDays($m, [string]$tid) { if ($tid.StartsWith('pw-') -or ($m -is [Collections.IDictionary] -and [string]$m['kind'] -ceq 'pw')) { return $script:PwTrashDays }; return $script:TrashDays }
@@ -1346,6 +1580,7 @@ function Invoke-RestoreProfile($req) {
   if ($null -eq $tm) { return (New-ErrResp 404 'ไม่พบรายการในถังขยะ') }
   $m = $tm.M
   if ([string]$m['kind'] -ceq 'pw') { return (Invoke-RestorePasswords $tm) }   # รายการรหัสที่เซฟ (ข้อ 20)
+  if ([string]$m['kind'] -ceq 'bot') { return (Invoke-RestoreBot $tm) }       # โฟลเดอร์บอททั้งก้อน (ข้อ 21)
   $bn = [string]$m['browser']; $dir = [string]$m['dir']; $key = "$bn|$dir"
   if (($bn -cne 'chrome' -and $bn -cne 'edge') -or -not (Test-SafeDirName $dir) -or -not ($m['infoCache'] -is [Collections.IDictionary])) { return (New-ErrResp 400 'ข้อมูลในถังขยะเสีย') }
   $ud = [string]$script:Browsers[$bn].UserData
@@ -1394,6 +1629,120 @@ function Invoke-RestoreProfile($req) {
   return (New-JsonObjResp 200 ([ordered]@{ ok = $true; key = $key; dir = $dir }))
 }
 
+# =====================================================================
+#  ลบโฟลเดอร์บอททั้งก้อน (DESIGN §21) — บอทที่สร้างผิด · ย้าย user-data-dir ทั้งโฟลเดอร์ลงถังขยะของ hub (30 วัน · กู้คืนได้)
+#  path มาจากทะเบียนเท่านั้น (body ส่งแค่ id) · โฟลเดอร์หลัก Chrome/Edge / ใต้ data\ / โฟลเดอร์ที่ครอบ hub/โฟลเดอร์หลัก = ไม่ยอม
+#  ไม่ยอมตอนมี chrome.exe/msedge.exe ตัวหลัก (ไม่มี --type=) ที่ใช้ --user-data-dir นี้รันอยู่ · อ่าน command line ไม่ได้ = ถือว่าใช้อยู่
+# =====================================================================
+function Test-CmdUsesUd([string]$cmd, [string]$full) {
+  if (-not $cmd) { return $true }
+  if ($cmd.IndexOf(' --type=', [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $false }
+  $u = Get-UdFromCmd $cmd
+  if ($null -eq $u) { return $false }
+  return (Test-SamePath $u $full)
+}
+function Test-UdInUse([string]$full) {
+  foreach ($bn in @('chrome', 'edge')) {
+    $name = $script:ProcName[$bn]
+    $procs = [Diagnostics.Process]::GetProcessesByName($name); $cnt = $procs.Count; foreach ($p in $procs) { $p.Dispose() }
+    if ($cnt -eq 0) { continue }
+    if (-not $script:MgmtLoaded) { [void][Reflection.Assembly]::Load('System.Management, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a'); $script:MgmtLoaded = $true }
+    $q = [System.Management.ManagementObjectSearcher]::new("SELECT CommandLine FROM Win32_Process WHERE Name='$name.exe'")
+    try {
+      foreach ($mo in $q.Get()) {
+        $cmd = [string]$mo['CommandLine']; $mo.Dispose()
+        if (Test-CmdUsesUd $cmd $full) { return $true }
+      }
+    } finally { $q.Dispose() }
+  }
+  return $false
+}
+# โฟลเดอร์ที่ห้ามย้ายทั้งก้อน: โฟลเดอร์หลัก/ใต้ data\ (Test-ProtectedUd) + โฟลเดอร์ที่ครอบ hub/โฟลเดอร์หลัก/LOCALAPPDATA/USERPROFILE + ตื้นกว่า 2 ชั้น
+function Test-BotDirUnsafe([string]$full) {
+  if (Test-ProtectedUd $full) { return $true }
+  if ($full.Split([char[]]@([char]'\'), [StringSplitOptions]::RemoveEmptyEntries).Count -lt 3) { return $true }
+  foreach ($d in @($DataRoot, $AppRoot, $script:DefaultUd.chrome, $script:DefaultUd.edge, $script:Browsers.chrome.UserData, $script:Browsers.edge.UserData, $env:LOCALAPPDATA, $env:USERPROFILE, $env:APPDATA)) {
+    if ($d -and (Test-UnderPath ([string]$d).TrimEnd('\') $full)) { return $true }
+  }
+  return $false
+}
+function New-BotRunningResp($x) {
+  return (New-JsonObjResp 409 ([ordered]@{ error = 'มี Chrome/Edge ของบอทนี้เปิดอยู่ — ปิดทุกหน้าต่างของบอทนี้ก่อน แล้วลองอีกครั้ง'; running = $true; browser = [string]$x.browser }))
+}
+# POST /api/delete-bot { id } → { ok, trashId, items, auto, ignored }
+function Invoke-DeleteBot($req) {
+  $j = Read-BodyJson $req
+  if (-not $j.Ok) { return (New-ErrResp 400 $j.Err) }
+  if (-not ($j.Obj -is [Collections.IDictionary])) { return (New-ErrResp 400 'ต้องเป็น object') }
+  $xid = $j.Obj['id']
+  if (-not ($xid -is [string]) -or -not [regex]::IsMatch($xid, $script:ExtraIdRx)) { return (New-ErrResp 400 'id ไม่ถูกต้อง') }
+  Initialize-Extra
+  $x = $script:ExtraById[$xid]
+  if ($null -eq $x) { return (New-ErrResp 404 'ไม่พบโฟลเดอร์นี้ในรายการ') }
+  $full = [string]$x.path
+  if (Test-BotDirUnsafe $full) { return (New-ErrResp 400 'โฟลเดอร์นี้ลบจาก WCR Hub ไม่ได้') }
+  if (-not [IO.Directory]::Exists($full)) { return (New-ErrResp 400 'ไม่พบโฟลเดอร์นี้ในเครื่องแล้ว — กด ✕ เอาออกจากรายการแทน') }
+  if (Test-UdInUse $full) { return (New-BotRunningResp $x) }
+  $n = 0; try { $info = Read-UdInfo $full; if ($null -ne $info) { $n = [int]$info.N } } catch { }
+  $stamp = [DateTime]::Now.ToString('yyyyMMdd-HHmmss')
+  $tid = "bot-$($x.browser)-$xid-$stamp"; $k = 1
+  while ([IO.Directory]::Exists([IO.Path]::Combine($script:TrashDir, $tid))) { $k++; $tid = "bot-$($x.browser)-$xid-$stamp-$k" }
+  $tpath = [IO.Path]::Combine($script:TrashDir, $tid)
+  if ($DryRun) {
+    Write-HubLog ("DRYRUN delete-bot $xid → $tpath")
+    return (New-JsonObjResp 200 ([ordered]@{ ok = $true; dryRun = $true; id = $xid; trashId = $tid; trashPath = $tpath; moveFrom = $full; profiles = $n }))
+  }
+  [void][IO.Directory]::CreateDirectory($tpath)
+  $meta = [ordered]@{
+    v = 1; kind = 'bot'; trashId = $tid; id = $xid; browser = [string]$x.browser; label = [string]$x.label; name = [string]$x.label
+    path = $full; dir = ''; key = ''; profiles = $n; deletedAt = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+  }
+  Write-AtomicText ([IO.Path]::Combine($tpath, 'meta.json')) (ConvertTo-HubJson $meta) $false
+  if (Test-UdInUse $full) { try { [IO.Directory]::Delete($tpath, $true) } catch { }; return (New-BotRunningResp $x) }
+  $how = 'none'
+  try { $how = Move-DirSafe $full ([IO.Path]::Combine($tpath, 'ud')) }
+  catch {
+    Write-HubLog ("delete-bot move failed $xid : " + $_.Exception.Message)
+    try { [IO.Directory]::Delete($tpath, $true) } catch { }
+    return (New-JsonObjResp 409 ([ordered]@{ error = 'ย้ายโฟลเดอร์ไม่ได้ (มีโปรแกรมเปิดไฟล์ในโฟลเดอร์นี้อยู่?) — ปิด Chrome/Edge ของบอทนี้แล้วลองใหม่'; running = $true; browser = [string]$x.browser }))
+  }
+  Remove-ExtraEntry $x   # เอาออกจากทะเบียน + รายการข้าม (auto-add ไม่เพิ่มกลับ)
+  Write-HubLog ("delete-bot $xid → trash $tid ($how)")
+  return (New-ExtraResp ([ordered]@{ ok = $true; id = $xid; trashId = $tid }))
+}
+# กู้โฟลเดอร์บอทคืนที่เดิม (มีอะไรอยู่ที่เดิมแล้ว = ไม่ทับ) แล้วลงทะเบียนกลับ
+function Invoke-RestoreBot($tm) {
+  $m = $tm.M
+  $full = ConvertTo-ExtraPath ([string]$m['path'])
+  $xb = [string]$m['browser']
+  $src = [IO.Path]::Combine($tm.Path, 'ud')
+  if ($null -eq $full -or ($xb -cne 'chrome' -and $xb -cne 'edge') -or -not [IO.Directory]::Exists($src)) { return (New-ErrResp 400 'ข้อมูลในถังขยะเสีย') }
+  if (Test-BotDirUnsafe $full) { return (New-ErrResp 400 'กู้คืนไปที่นี่ไม่ได้') }
+  if ([IO.Directory]::Exists($full) -or [IO.File]::Exists($full)) { return (New-ErrResp 409 ("มีโฟลเดอร์อยู่ที่ " + (Get-DisplayPath $full) + " แล้ว — กู้คืนทับไม่ได้")) }
+  Initialize-Extra
+  $xid = Get-ExtraId $full
+  if (-not $script:ExtraById.ContainsKey($xid) -and $script:Extra.Count -ge $script:ExtraMax) { return (New-ErrResp 400 "รายการบอทเต็ม $($script:ExtraMax) โฟลเดอร์ — เอาออกก่อน 1 ตัว") }
+  if ($DryRun) {
+    Write-HubLog ("DRYRUN restore-bot $xid from " + $tm.Path)
+    return (New-JsonObjResp 200 ([ordered]@{ ok = $true; dryRun = $true; id = $xid; moveFrom = $src; moveTo = $full }))
+  }
+  $how = 'none'
+  try {
+    $par = [IO.Path]::GetDirectoryName($full)
+    if ($par) { [void][IO.Directory]::CreateDirectory($par) }
+    $how = Move-DirSafe $src $full
+  } catch { Write-HubLog ("restore-bot move failed $xid : " + $_.Exception.Message); return (New-ErrResp 409 'ย้ายโฟลเดอร์กลับไม่ได้ — ลองใหม่อีกครั้ง') }
+  if (-not $script:ExtraById.ContainsKey($xid)) {
+    $lb = $m['label']; if (-not (Test-ExtraLabel $lb)) { $lb = Get-ExtraLabel $full }
+    $script:Extra.Add([ordered]@{ id = $xid; label = ([string]$lb).Trim(); path = $full; browser = $xb })
+  }
+  [void](Remove-ExtraIgnored $xid)
+  Save-Extra
+  try { [IO.Directory]::Delete($tm.Path, $true) } catch { Write-HubLog ('trash item delete failed: ' + $_.Exception.Message) }
+  Write-HubLog ("restore-bot $xid ($how)")
+  return (New-ExtraResp ([ordered]@{ ok = $true; id = $xid; key = $null }))
+}
+
 # GET /api/trash → { items: [ { trashId, browser, dir, key, name, deletedAt, expiresAt } ] } ใหม่สุดก่อน
 function Get-TrashJson {
   $items = [System.Collections.Generic.List[object]]::new()
@@ -1405,6 +1754,7 @@ function Get-TrashJson {
       $tid = [IO.Path]::GetFileName($d); $days = Get-TrashDays $m $tid
       $it = [ordered]@{ trashId = $tid; type = 'profile'; browser = [string]$m['browser']; dir = [string]$m['dir']; key = [string]$m['key']; name = [string]$m['name']; deletedAt = $da; expiresAt = [long]($da + [long]$days * 86400000) }
       if ([string]$m['kind'] -ceq 'pw') { $it.type = 'pw'; $n = 0; try { $n = [int]$m['count'] } catch { }; $it.count = $n; $it.all = [bool]$m['all'] }
+      if ([string]$m['kind'] -ceq 'bot') { $it.type = 'bot'; $n = 0; try { $n = [int]$m['profiles'] } catch { }; $it.count = $n; $it.path = [string](Get-DisplayPath ([string]$m['path'])) }
       $items.Add($it)
     }
   }
@@ -2028,7 +2378,12 @@ function Invoke-Api($req, [string]$path) {
       if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
       Initialize-Json
       $script:Pw.Dirty = $true   # รีโหลด = ตรวจไฟล์รหัสผ่านใหม่ตอนว่าง (§19)
-      return (New-JsonResp 200 ('{"profiles":' + (Get-ProfilesJson) + '}'))
+      # ผู้ใช้กด 🔄/F5 (?user=1) = ค้นบอทใหม่เบื้องหลัง (§21 · ไม่ถี่กว่านาทีละครั้ง · ปิด "เพิ่มอัตโนมัติ" = ไม่ค้น)
+      if ([regex]::IsMatch([string]$req.Raw, '[?&]user=1(?:&|#|\z)')) { Request-SugScan 'reload' $true }
+      $pj = '{"profiles":' + (Get-ProfilesJson)
+      $bnt = Get-BotNotice
+      if ($null -ne $bnt) { $pj += ',"botNotice":' + $script:Js.Serialize($bnt) }
+      return (New-JsonResp 200 ($pj + '}'))
     }
     '/api/passwords' {
       if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
@@ -2036,6 +2391,8 @@ function Invoke-Api($req, [string]$path) {
     }
     '/api/ping' {
       if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      $bnt = Get-BotNotice
+      if ($null -ne $bnt) { return (New-JsonObjResp 200 ([ordered]@{ ok = $true; botNotice = $bnt })) }
       return (New-JsonResp 200 $script:OkJson)
     }
     '/api/open' {
@@ -2080,13 +2437,30 @@ function Invoke-Api($req, [string]$path) {
     }
     '/api/extra-dirs' {
       # โฟลเดอร์ user-data-dir เพิ่มเติม/บอท (§21): GET รายการ · POST { path, browser?, label? } เพิ่ม
-      if ($m -eq 'GET') { return (New-JsonObjResp 200 ([ordered]@{ items = (Get-ExtraOut) })) }
+      if ($m -eq 'GET') { return (New-ExtraResp $null) }
       if ($m -eq 'POST') { return (Invoke-ExtraAdd $req) }
       return (New-ErrResp 405 'method ไม่รองรับ')
     }
     '/api/extra-dirs/suggest' {
       if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
-      return (New-JsonResp 200 (Get-SuggestJson))
+      return (Get-SuggestResp $req)
+    }
+    '/api/extra-dirs/auto' {
+      # PUT { on: bool } — เพิ่มบอทใหม่อัตโนมัติ เปิด/ปิด (เก็บใน extra-dirs.json) · เปิด = ค้นทันที
+      if ($m -ne 'PUT') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      $j = Read-BodyJson $req
+      if (-not $j.Ok) { return (New-ErrResp 400 $j.Err) }
+      if (-not ($j.Obj -is [Collections.IDictionary]) -or -not ($j.Obj['on'] -is [bool])) { return (New-ErrResp 400 'on ต้องเป็น true/false') }
+      Initialize-Extra
+      $script:ExtraAuto = [bool]$j.Obj['on']
+      Save-Extra
+      Write-HubLog "extra-dir auto=$($script:ExtraAuto)"
+      if ($script:ExtraAuto) { Request-SugScan 'toggle' $false }
+      return (New-ExtraResp ([ordered]@{ ok = $true }))
+    }
+    '/api/delete-bot' {
+      if ($m -ne 'POST') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      return (Invoke-DeleteBot $req)
     }
     '/api/trash' {
       if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
@@ -2487,11 +2861,15 @@ try {
     Test-ShouldQuit
     $waitMs = 1000
     if (-not $script:Quit) { try { $waitMs = Invoke-PwIdle } catch { Write-HubLog ('pw idle failed: ' + $_.Exception.Message); $waitMs = 1000 } }
+    # ค้นหาโฟลเดอร์บอทเบื้องหลัง (§21): เริ่ม/รับผลจาก runspace · ตัวสแกนไม่อยู่บน thread นี้
+    if (-not $script:Quit) { try { $waitMs = [Math]::Min($waitMs, (Invoke-SugIdle)) } catch { Write-HubLog ('suggest idle failed: ' + $_.Exception.Message); Stop-SugRunspace } }
   }
   # ก่อนออก: ทำ request ที่ส่งมาแล้วให้จบ (เช่น keepalive PUT /api/data ที่มาพร้อม bye) — รอเพิ่มทีละ 200 ms สูงสุด ~2 วิ
   for ($k = 0; $k -lt 10; $k++) { if (-not (Invoke-Round 200)) { break } }
 } finally {
   Write-HubLog ('shutdown: ' + $script:QuitReason)
+  # ค้นหาค้างอยู่ → สั่งหยุดแบบไม่รอ (exit ปิด thread ของ runspace ให้เอง) · ไม่ได้ค้น → ปิด runspace ตามปกติ
+  try { if ($script:Sug.Phase -eq 'running') { [void]$script:Sug.Ps.BeginStop($null, $null) } elseif ($script:Sug.Phase -eq 'idle') { Stop-SugRunspace } } catch { }
   try { if ($null -ne $script:Http) { $script:Http.Stop(); $script:Http.Close() } } catch { }
   try { if ($null -ne $script:TcpSock) { $script:TcpSock.Close() } } catch { }
   try {

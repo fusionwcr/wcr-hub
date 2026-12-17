@@ -256,6 +256,7 @@ hub.on('theme', vars => …)                 // สีธีมมาเอง�
       <button class="ic x" id="xd-x" title="ปิด (Esc)"><svg><use href="#i-x"/></svg></button>
     </div>
     <div class="m-body xd-body">
+      <label class="xd-auto" title="ค้นหาเองตอนเปิด WCR Hub และตอนกด 🔄 (ไม่เกินนาทีละครั้ง) แล้วเพิ่มบอทใหม่ให้ · ที่เอาออกด้วย ✕ จะไม่ถูกเพิ่มกลับ"><input type="checkbox" id="xd-auto" role="switch"><span class="sw"></span>เพิ่มบอทใหม่อัตโนมัติ</label>
       <div class="xd-list" id="xd-list"></div>
       <div class="xd-add">
         <input class="fin" id="xd-path" placeholder="วางที่อยู่โฟลเดอร์ เช่น %LOCALAPPDATA%\my-bot\chrome-profile" autocomplete="off" spellcheck="false">
@@ -265,7 +266,7 @@ hub.on('theme', vars => …)                 // สีธีมมาเอง�
       <div class="xd-msg" id="xd-msg" hidden></div>
       <div class="xd-sug" id="xd-sug" hidden></div>
     </div>
-    <div class="m-foot"><span class="sub xd-note" title="กันบอทพัง: โปรไฟล์บอทลบ/เปลี่ยนชื่อใน browser/ลบรหัสจาก WCR Hub ไม่ได้">🔒 โปรไฟล์บอท: เปิด · ติดแท็ก · ตั้งชื่อเล่นได้ · ลบไม่ได้</span><button class="btn primary" id="xd-done">เสร็จ</button></div>
+    <div class="m-foot"><span class="sub xd-note" title="กันบอทพัง: ลบทีละโปรไฟล์/เปลี่ยนชื่อใน browser/ลบรหัสของบอทจาก WCR Hub ไม่ได้ · สร้างบอทผิด = 🗑 ลบทั้งโฟลเดอร์ (กู้คืนได้ 30 วัน)">🔒 โปรไฟล์บอท: เปิด · ติดแท็ก · ตั้งชื่อเล่นได้ · ลบทีละโปรไฟล์ไม่ได้</span><button class="btn primary" id="xd-done">เสร็จ</button></div>
   </div>
 </div>
 

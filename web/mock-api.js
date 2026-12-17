@@ -4,7 +4,8 @@
  *   ?mock=1&lat=80  หน่วงทุกคำขอ 80 ms
  *   ?mock=1&running=chrome,edge  จำลอง browser เปิดอยู่ (ลบ/กู้คืนได้ 409) · &pickeroff=1 = Chrome ปิดหน้าเลือกโปรไฟล์
  *   รหัสที่เซฟ (DESIGN §19): ข้อมูลสมมติ example.com · ครั้งแรกตอบ pending (จำลองกำลังสแกน) · &pw=0 = ไม่มีโปรไฟล์ไหนเซฟรหัส · &pw=na = เครื่องอ่านไม่ได้
- *   โฟลเดอร์บอท (DESIGN §21): มีตัวอย่าง 2 โฟลเดอร์ (3 โปรไฟล์ 🤖) · &bots=0 = เริ่มแบบไม่มี · ค้นหาหน่วง ~0.9 วิ
+ *   โฟลเดอร์บอท (DESIGN §21): มีตัวอย่าง 2 โฟลเดอร์ (3 โปรไฟล์ 🤖) · &bots=0 = เริ่มแบบไม่มี · ค้นหา = pending ~1.2 วิ แล้วได้ผล
+ *     เพิ่มอัตโนมัติ: กด 🔄 (?user=1) = จำลองค้นเจอแล้วเพิ่มเอง · &botnew=1 = เปิดหน้ามาเจอบอทใหม่เลย (toast) · ✕ = เข้ารายการ "เอาออกไว้" · 🗑 = ลงถังขยะ
  * ข้อมูลที่บันทึกเก็บใน localStorage (คีย์ขึ้นต้น wcrhub.mock.)
  */
 (function () {
@@ -145,11 +146,36 @@
       p: [{ d: 'Default', n: 'Report', c: '#475569', m: ['report@example.com'] }] }
   ];
   function botDisplay(path) { return path.indexOf(LAD) === 0 ? '%LOCALAPPDATA%' + path.slice(LAD.length) : path; }
-  function botById(id) { return BOT_DIRS.filter(function (b) { return b.id === id; })[0] || null; }
+  function botById(id) { return lsGet('xdgone', []).indexOf(id) >= 0 ? null : BOT_DIRS.filter(function (b) { return b.id === id; })[0] || null; }
   function xdList() { return lsGet('xd', null) || (qs.get('bots') === '0' ? [] : [{ id: 'a1b2c3d4e5', label: 'my-bot', browser: 'chrome' }, { id: 'f6e5d4c3b2', label: 'ads-bot', browser: 'edge' }]); }
   function xdOut() {
     return xdList().map(function (x) { var b = botById(x.id); return { id: x.id, label: x.label, path: b ? b.path : '', display: b ? botDisplay(b.path) : '', browser: x.browser, profiles: b ? b.p.length : -1 }; });
   }
+  // เพิ่มอัตโนมัติ (สวิตช์) · รายการข้าม (id ที่กด ✕/ลบทิ้ง) · โฟลเดอร์ที่อยู่ในถังขยะ (ไม่มีในเครื่องแล้ว)
+  function xdAuto() { return lsGet('xdauto', true); }
+  function xdIg() { return lsGet('xdig', qs.get('bots') === '0' ? [] : ['7a7a7a7a7a']); }
+  function xdGone() { return lsGet('xdgone', []); }
+  function xdIgOut() {
+    return xdIg().map(function (id) { var b = BOT_DIRS.filter(function (q) { return q.id === id; })[0]; if (!b) return null;
+      return { id: id, path: b.path, display: botDisplay(b.path), label: b.label, browser: b.browser, exists: xdGone().indexOf(id) < 0 }; }).filter(Boolean);
+  }
+  var botNotice = null;
+  // จำลอง server ค้นเจอแล้วเพิ่มเอง (ไม่รวมที่เอาออกไว้/อยู่ในถังขยะ · สูงสุด 20)
+  function xdAutoScan() {
+    if (!xdAuto()) return;
+    var xl = xdList(), ig = xdIg(), gone = xdGone(), add = [];
+    BOT_DIRS.forEach(function (b) {
+      if (xl.length >= 20 || ig.indexOf(b.id) >= 0 || gone.indexOf(b.id) >= 0 || xl.some(function (x) { return x.id === b.id; })) return;
+      xl.push({ id: b.id, label: b.label, browser: b.browser }); add.push(b.id);
+    });
+    if (!add.length) return;
+    lsSet('xd', xl);
+    var ids = (botNotice ? botNotice.ids : []).concat(add);
+    botNotice = { n: ids.length, ids: ids, labels: ids.map(function (id) { return botById(id).label; }) };
+  }
+  function takeNotice() { var n = botNotice; botNotice = null; if (n) n.items = xdOut(); return n; }
+  function xdResp(o) { o = o || {}; o.items = xdOut(); o.auto = xdAuto(); o.ignored = xdIgOut(); var n = takeNotice(); if (n) o.botNotice = n; return o; }
+  var sugReadyAt = 0;
   function botProfiles() {
     var out = [];
     xdList().forEach(function (x, i) {
@@ -202,17 +228,22 @@
   function route(method, path, body) {
     var m;
     if (method === 'GET' && path === '/api/boot') {
+      if (qs.get('botnew') === '1' && !window.__mockBootDone) xdAutoScan();
+      window.__mockBootDone = true;
       return {
         version: 'mock', profiles: scan(), data: lsGet('data', null) || seedData(),
         settings: lsGet('settings', null) || clone(DEFAULT_SETTINGS),
         themes: clone(THEMES).concat(userThemes().map(function (t) { t.builtin = false; return t; })),
         apps: [{ id: 'kanban', name: 'To-do', icon: '✅', order: 10, builtin: true }],
-        extraDirs: xdOut(),
+        extraDirs: xdOut(), botNotice: takeNotice(),
         browsers: { chrome: true, edge: true }
       };
     }
-    if (method === 'GET' && path === '/api/profiles') return { profiles: scan() };
-    if (method === 'GET' && path === '/api/ping') return { ok: true };
+    if (method === 'GET' && (path === '/api/profiles' || path === '/api/profiles?user=1')) {
+      if (path.indexOf('user=1') > 0) xdAutoScan();
+      var pn = takeNotice(); return pn ? { profiles: scan(), botNotice: pn } : { profiles: scan() };
+    }
+    if (method === 'GET' && path === '/api/ping') { var gn = takeNotice(); return gn ? { ok: true, botNotice: gn } : { ok: true }; }
     if (method === 'GET' && path === '/api/passwords') {
       if (qs.get('pw') === 'na') return { items: {}, scannedAt: 0, pending: false, unavailable: true };
       if (pwCalls++ === 0) return { items: {}, scannedAt: 0, pending: true };
@@ -311,6 +342,17 @@
       console.info('[mock] delete-profile', victim.key, '→', tid);
       return { ok: true, dryRun: true, key: victim.key, trashId: tid, trashPath: 'data\\trash\\' + tid };
     }
+    if (method === 'POST' && path === '/api/restore-profile' && body && /^bot-/.test(body.trashId || '')) {
+      var trb = trash(), bit = trb.filter(function (x) { return x.trashId === body.trashId; })[0];
+      if (!bit) fail(404, 'ไม่พบรายการในถังขยะ');
+      var xlr = xdList();
+      if (xlr.length >= 20) fail(400, 'รายการบอทเต็ม 20 โฟลเดอร์ — เอาออกก่อน 1 ตัว');
+      lsSet('xdgone', xdGone().filter(function (i) { return i !== bit.botId; }));
+      lsSet('xdig', xdIg().filter(function (i) { return i !== bit.botId; }));
+      if (!xlr.some(function (x) { return x.id === bit.botId; })) { xlr.push({ id: bit.botId, label: bit.name, browser: bit.browser }); lsSet('xd', xlr); }
+      lsSet('trash', trb.filter(function (x) { return x !== bit; }));
+      return xdResp({ ok: true, dryRun: true, id: bit.botId, key: null });
+    }
     if (method === 'POST' && path === '/api/restore-profile') {
       var tr2 = trash(), item = tr2.filter(function (x) { return body && x.trashId === body.trashId; })[0];
       if (!item) fail(404, 'ไม่พบรายการในถังขยะ');
@@ -326,19 +368,43 @@
     }
     if (method === 'GET' && path === '/api/trash') {
       return { items: trash().map(function (x) {
-        var pw = x.kind === 'pw', o = { trashId: x.trashId, type: pw ? 'pw' : 'profile', browser: x.browser, dir: x.dir, key: x.key, name: x.name, deletedAt: x.deletedAt, expiresAt: x.deletedAt + (pw ? 7 : 30) * DAY };
+        var pw = x.kind === 'pw', o = { trashId: x.trashId, type: pw ? 'pw' : x.kind === 'bot' ? 'bot' : 'profile', browser: x.browser, dir: x.dir || '', key: x.key || '', name: x.name, deletedAt: x.deletedAt, expiresAt: x.deletedAt + (pw ? 7 : 30) * DAY };
         if (pw) { o.count = x.count; o.all = x.all; }
+        if (x.kind === 'bot') { o.count = x.count; o.path = x.path; }
         return o;
       }) };
     }
     /* โฟลเดอร์บอท (§21) */
-    if (method === 'GET' && path === '/api/extra-dirs') return { items: xdOut() };
-    if (method === 'GET' && path === '/api/extra-dirs/suggest') {
-      var have = xdList().map(function (x) { return x.id; });
-      return { items: BOT_DIRS.map(function (b) {
+    if (method === 'GET' && path === '/api/extra-dirs') return xdResp();
+    if (method === 'GET' && /^\/api\/extra-dirs\/suggest(\?fresh=1)?$/.test(path)) {
+      // จำลองค้นเบื้องหลัง: fresh = เริ่มค้น → pending ~1.2 วิ → ได้ผล (เปิด "อัตโนมัติ" = เพิ่มให้เองด้วย)
+      if (/fresh=1/.test(path) && !sugReadyAt) sugReadyAt = Date.now() + 1200;
+      if (sugReadyAt && Date.now() < sugReadyAt) return xdResp({ pending: true });
+      if (sugReadyAt) { sugReadyAt = 0; xdAutoScan(); }
+      var have = xdList().map(function (x) { return x.id; }), ig = xdIg(), gone = xdGone();
+      return xdResp({ pending: false, sug: { items: BOT_DIRS.filter(function (b) { return gone.indexOf(b.id) < 0; }).map(function (b) {
         return { id: b.id, path: b.path, display: botDisplay(b.path), browser: b.browser, label: b.label, profiles: b.p.length, names: b.p.map(function (q) { return q.n; }).slice(0, 3),
-          modified: now.getTime() - b.ago * 86400000, running: b.running, added: have.indexOf(b.id) >= 0 };
-      }), scanned: 824, candidates: 6, ms: 900, truncated: false };
+          modified: now.getTime() - b.ago * 86400000, running: b.running, added: have.indexOf(b.id) >= 0, ignored: ig.indexOf(b.id) >= 0 };
+      }), scanned: 824, candidates: 6, ms: 900, truncated: false } });
+    }
+    if (method === 'PUT' && path === '/api/extra-dirs/auto') {
+      if (!body || typeof body.on !== 'boolean') fail(400, 'on ต้องเป็น true/false');
+      lsSet('xdauto', body.on); if (body.on) xdAutoScan();
+      return xdResp({ ok: true });
+    }
+    if (method === 'POST' && path === '/api/delete-bot') {
+      var dl = xdList(), dx = dl.filter(function (x) { return body && x.id === body.id; })[0], db = dx && botById(dx.id);
+      if (!body || !/^[0-9a-f]{10}$/.test(body.id || '')) fail(400, 'id ไม่ถูกต้อง');
+      if (!dx) fail(404, 'ไม่พบโฟลเดอร์นี้ในรายการ');
+      if (!db) fail(400, 'ไม่พบโฟลเดอร์นี้ในเครื่องแล้ว — กด ✕ เอาออกจากรายการแทน');
+      if (db.running) { var er = new Error('มี Chrome/Edge ของบอทนี้เปิดอยู่ — ปิดทุกหน้าต่างของบอทนี้ก่อน แล้วลองอีกครั้ง'); er.status = 409; er.data = { running: true, browser: dx.browser }; throw er; }
+      var t5 = new Date(), p5 = function (n) { return (n < 10 ? '0' : '') + n; };
+      var btid = 'bot-' + dx.browser + '-' + dx.id + '-' + t5.getFullYear() + p5(t5.getMonth() + 1) + p5(t5.getDate()) + '-' + p5(t5.getHours()) + p5(t5.getMinutes()) + p5(t5.getSeconds());
+      var trd = trash(); trd.unshift({ trashId: btid, kind: 'bot', botId: dx.id, browser: dx.browser, name: dx.label, path: botDisplay(db.path), count: db.p.length, deletedAt: Date.now() }); lsSet('trash', trd);
+      lsSet('xd', dl.filter(function (x) { return x !== dx; }));
+      lsSet('xdgone', xdGone().concat([dx.id])); if (xdIg().indexOf(dx.id) < 0) lsSet('xdig', xdIg().concat([dx.id]));
+      console.info('[mock] delete-bot', dx.id, '→', btid);
+      return xdResp({ ok: true, dryRun: true, id: dx.id, trashId: btid });
     }
     if (method === 'POST' && path === '/api/extra-dirs') {
       if (!body || typeof body.path !== 'string') fail(400, 'ต้องใส่ที่อยู่โฟลเดอร์');
@@ -348,24 +414,26 @@
       var bd2 = BOT_DIRS.filter(function (b) { return b.path.toLowerCase() === pth.toLowerCase(); })[0];
       if (!bd2) fail(400, 'ไม่พบโฟลเดอร์นี้ (mock รู้จักเฉพาะโฟลเดอร์ที่ค้นหาเจอ)');
       var xl = xdList();
+      if (xdGone().indexOf(bd2.id) >= 0) fail(400, 'ไม่พบโฟลเดอร์นี้ (อยู่ในถังขยะ — กู้คืนจาก ⚙ → ถังขยะ)');
       if (xl.some(function (x) { return x.id === bd2.id; })) fail(409, 'เพิ่มโฟลเดอร์นี้ไว้แล้ว');
       if (xl.length >= 20) fail(400, 'เพิ่มได้สูงสุด 20 โฟลเดอร์');
       var xb = body.browser == null ? (/edge/i.test(pth) ? 'edge' : 'chrome') : body.browser;
       if (xb !== 'chrome' && xb !== 'edge') fail(400, 'browser ต้องเป็น chrome หรือ edge');
       xl.push({ id: bd2.id, label: typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 40) : bd2.label, browser: xb }); lsSet('xd', xl);
-      return { ok: true, id: bd2.id, items: xdOut() };
+      lsSet('xdig', xdIg().filter(function (i) { return i !== bd2.id; }));
+      return xdResp({ ok: true, id: bd2.id });
     }
     if ((m = /^\/api\/extra-dirs\/([^/]*)$/.exec(path))) {
       var xid = decodeURIComponent(m[1]), xl2 = xdList(), xi = xl2.filter(function (x) { return x.id === xid; })[0];
       if (!/^[0-9a-f]{10}$/.test(xid)) fail(400, 'id ไม่ถูกต้อง');
       if (!xi) fail(404, 'ไม่พบโฟลเดอร์นี้ในรายการ');
-      if (method === 'DELETE') { lsSet('xd', xl2.filter(function (x) { return x !== xi; })); return { ok: true, items: xdOut() }; }
+      if (method === 'DELETE') { lsSet('xd', xl2.filter(function (x) { return x !== xi; })); if (xdIg().indexOf(xid) < 0) lsSet('xdig', xdIg().concat([xid])); return xdResp({ ok: true }); }
       if (method === 'PUT') {
         if (body.label != null && (typeof body.label !== 'string' || !body.label.trim() || body.label.trim().length > 40)) fail(400, 'ชื่อเรียกต้องยาว 1–40 ตัว');
         if (body.browser != null && body.browser !== 'chrome' && body.browser !== 'edge') fail(400, 'browser ต้องเป็น chrome หรือ edge');
         if (body.label != null) xi.label = body.label.trim();
         if (body.browser != null) xi.browser = body.browser;
-        lsSet('xd', xl2); return { ok: true, items: xdOut() };
+        lsSet('xd', xl2); return xdResp({ ok: true });
       }
     }
     if (method === 'PUT' && path === '/api/data') {
@@ -399,7 +467,7 @@
     handle: function (method, path, body) {
       return new Promise(function (res, rej) {
         var run = function () { try { res(clone(route(method, path, body))); } catch (e) { rej(e); } };
-        var lat = path === '/api/extra-dirs/suggest' ? Math.max(LAT, 900) : LAT;   // ค้นหาโฟลเดอร์บอทใช้เวลาจริง ~1–5 วิ
+        var lat = LAT;   // ค้นหาโฟลเดอร์บอท = pending แล้วถามซ้ำ (แบบ server จริง)
         if (lat) setTimeout(run, lat); else Promise.resolve().then(run);
       });
     }

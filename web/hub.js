@@ -125,7 +125,8 @@
     hostPost: function (msg) { if (HOST) { try { window.chrome.webview.postMessage(msg); } catch (e) {} } },
     _startSession: function () {
       if (hub._pingT || HOST) return; // โหมด host: server ไม่ปิดตัวเพราะขาด ping
-      hub._pingT = setInterval(function () { api('GET', '/api/ping').catch(function () {}); }, 30000);
+      // ping อาจพ่วง botNotice (server เพิ่มบอทใหม่อัตโนมัติ · DESIGN §21) → ส่งให้หน้าหลัก
+      hub._pingT = setInterval(function () { api('GET', '/api/ping').then(function (r) { if (r && r.botNotice && hub._onBotNotice) hub._onBotNotice(r.botNotice); }, function () {}); }, 30000);
     }
   };
 
