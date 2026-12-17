@@ -1489,8 +1489,9 @@
   // browser ถือ Local State ไว้ตอนรัน → server ยอมลบ/กู้เฉพาะตอน browser นั้นปิดสนิท · หน้าเว็บเช็คสดทุก 2 วิ เฉพาะตอน modal เปิด
   var del = null, delPoll = 0, trashN = 0, trashItems = null;
   var RUN_NOTE = {
-    chrome: 'ปิด Chrome ทุกหน้าต่างก่อน แล้วกดลบอีกครั้ง (รวมไอคอน Chrome ที่ถาดมุมขวาล่าง)',
-    edge: 'ปิด Edge ทุกหน้าต่างก่อน แล้วกดลบอีกครั้ง · Edge อาจค้างเบื้องหลัง: ปิด "Startup boost" หรือออกจาก Edge จากไอคอนที่ถาด'
+    // ปิดหน้าต่างหมดแล้วแต่ยังขึ้น = ค้างเบื้องหลัง (Edge Startup boost / Chrome แอปพื้นหลัง) — เจอจริงกับ Edge 2026-12-17
+    chrome: 'ปิด Chrome ทุกหน้าต่างก่อน · ปิดหมดแล้วยังขึ้น = Chrome ค้างเบื้องหลัง: เปิด Task Manager (Ctrl+Shift+Esc) → คลิกขวา Google Chrome → End task · หรือสั่ง Claude ว่า "ปิด Chrome ที่ค้างเบื้องหลัง"',
+    edge: 'ปิด Edge ทุกหน้าต่างก่อน · ปิดหมดแล้วยังขึ้น = Edge ค้างเบื้องหลัง: เปิด Task Manager (Ctrl+Shift+Esc) → คลิกขวา Microsoft Edge → End task · หรือสั่ง Claude ว่า "ปิด Edge ที่ค้างเบื้องหลัง" · กันค้างถาวร: Edge ตั้งค่า → ระบบและประสิทธิภาพ → ปิด Startup boost'
   };
   function openDelete(p) {
     closeModal(); closeFloating(); closeCombos();
