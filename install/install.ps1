@@ -238,12 +238,13 @@ try {
             if (-not $set) { $pwOff = $false }
             $lpId = @{ 'Google\Chrome' = 'hdokiejnpimakedhajhdlcegeplioahd'; 'Microsoft\Edge' = 'bbcinlkgjjkejfdpemiealijmmooekmp' }[$b]; $lp = $false
             foreach ($h in 'HKCU:\Software\Policies','HKLM:\SOFTWARE\Policies') { $fl = "$h\$b\ExtensionInstallForcelist"; if (Test-Path $fl) { $p = Get-ItemProperty $fl; foreach ($n in (Get-Item $fl).GetValueNames()) { if ("$($p.$n)" -like "$lpId;*") { $lp = $true } } } }
-            if (-not $lp) { $pwOff = $false }
+            $pinned = $false; foreach ($h in 'HKCU:\Software\Policies','HKLM:\SOFTWARE\Policies') { $es = (Get-ItemProperty -Path "$h\$b" -Name ExtensionSettings -ErrorAction SilentlyContinue).ExtensionSettings; if ($es -and $es.Contains($lpId)) { $pinned = $true } }
+            if (-not $lp -or -not $pinned) { $pwOff = $false }
         }
         if ($pwOff) { $pwPolicy = 'ตั้งไว้แล้ว (ปิดเซฟรหัส + LastPass)' }
         else {
             Add-Type -AssemblyName System.Windows.Forms
-            $msg = "นโยบายบริษัท: ห้ามบันทึกรหัสผ่านไว้ในเบราว์เซอร์ Chrome / Edge`r`n`r`nใช้ LastPass ของบริษัทแทน`r`n`r`nตั้งค่าเครื่องนี้เลยไหม?`r`n• ปิดการบันทึกรหัสผ่านใน Chrome / Edge (รหัสที่เคยเซฟไว้ยังอยู่)`r`n• ลงส่วนขยาย LastPass ให้ทุกโปรไฟล์อัตโนมัติ (ล็อกอิน LastPass ครั้งแรกในแต่ละโปรไฟล์)`r`n• Windows จะขอสิทธิ์ Admin — ถ้าไม่มีสิทธิ์ ให้ IT กดอนุญาต"
+            $msg = "นโยบายบริษัท: ห้ามบันทึกรหัสผ่านไว้ในเบราว์เซอร์ Chrome / Edge`r`n`r`nใช้ LastPass ของบริษัทแทน`r`n`r`nตั้งค่าเครื่องนี้เลยไหม?`r`n• ปิดการบันทึกรหัสผ่านใน Chrome / Edge (รหัสที่เคยเซฟไว้ยังอยู่)`r`n• ลงส่วนขยาย LastPass ให้ทุกโปรไฟล์อัตโนมัติ + ปักหมุดไอคอนไว้บนแถบเครื่องมือ (ล็อกอิน LastPass ครั้งแรกในแต่ละโปรไฟล์)`r`n• Windows จะขอสิทธิ์ Admin — ถ้าไม่มีสิทธิ์ ให้ IT กดอนุญาต"
             $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'WCR Hub · นโยบายรหัสผ่าน', 'YesNo', 'Information')
             if ($ans -eq 'Yes') {
                 $ps = Join-Path $PSScriptRoot 'password-save.ps1'
