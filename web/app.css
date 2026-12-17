@@ -552,3 +552,49 @@ body.nopw td.pw *{display:none}
 .pd-ki{flex:none;width:18px;text-align:center}
 #pd-cloud .dl-wi{font-size:15px;line-height:18px;text-align:center}
 .tr-row .tr-k{color:var(--ink2);font-weight:500}
+
+/* ===== เบราว์เซอร์อื่น / บอท (DESIGN §21) ===== */
+.botb{display:inline-flex;align-items:center;gap:3px;margin-left:6px;padding:0 7px;height:17px;line-height:17px;border-radius:9px;font-size:11px;font-weight:500;color:var(--ink2);background:var(--sunken);border:1px solid var(--line);vertical-align:1px;cursor:default;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nm:has(.botb){display:flex;align-items:center}
+.nm:has(.botb) .nmt{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.nm:has(.botb) .botb{flex:none}
+.opt .oemo{display:inline-grid;place-items:center;font-size:12px;line-height:14px;filter:grayscale(.2)}
+.seg .be{font-size:13px;line-height:14px}
+.xd{width:min(640px,94%)}
+.xd-ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:21px;background:var(--sunken);flex:none}
+.xd-body{gap:12px;min-height:120px}
+.xd-list{display:grid;gap:2px}
+.xd-row,.xd-srow{display:flex;align-items:center;gap:10px;padding:6px 6px;border-radius:8px;min-width:0}
+.xd-row:hover,.xd-srow:hover{background:var(--hover)}
+.xd-row .xd-br button{padding:4px 6px}
+.xd-row .xd-br .bi{width:15px;height:15px}
+.xd-row .xd-br button:not(.on){filter:grayscale(1);opacity:.55}
+.xd-row .xd-br button:not(.on):hover{filter:none;opacity:1}
+.xd-t{flex:1;min-width:0}
+.xd-lbl{width:100%;font:inherit;font-weight:600;padding:2px 6px;margin-left:-6px;border:1.5px solid transparent;border-radius:6px;background:transparent;color:var(--ink);outline:none}
+.xd-lbl:hover{border-color:var(--line2)}
+.xd-lbl:focus{border-color:var(--accent);background:var(--input)}
+.xd-n{font-size:12px;color:var(--ink3);white-space:nowrap;flex:none}
+.xd-n.bad{color:#d97706}
+.xd-row .xd-del{opacity:0;width:28px;height:28px}
+.xd-row:hover .xd-del,.xd-row .xd-del:focus-visible{opacity:1}
+.xd-row .xd-del:hover{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,var(--win));background:color-mix(in srgb,var(--danger) 10%,var(--win))}
+.xd-row.confirm{background:color-mix(in srgb,var(--danger) 9%,var(--win))}
+.xd-row .ask{flex:1;font-size:13px;line-height:1.5}
+.xd-row .sub2{font-size:11.5px;color:var(--ink2)}
+.xd-empty{font-size:13px;color:var(--ink3);padding:12px 6px;display:flex;align-items:center;gap:8px}
+.xd-add{display:flex;gap:8px;align-items:center;padding-top:12px;border-top:1px solid var(--line)}
+.xd-add .fin{flex:1;min-width:0;font-size:13px}
+.xd-add .btn{flex:none}
+.xd-add #xd-addbtn{padding:7px 10px}
+.xd-msg{font-size:13px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--accent) 10%,var(--win));border:1px solid color-mix(in srgb,var(--accent) 30%,var(--win))}
+.xd-msg.err{background:color-mix(in srgb,var(--danger) 9%,var(--win));border-color:color-mix(in srgb,var(--danger) 30%,var(--win))}
+.xd-sug{display:grid;gap:2px;max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:calc(var(--radius) - 1px);padding:6px;background:var(--surface)}
+.xd-sh{font-size:11.5px;color:var(--ink3);padding:2px 6px 6px}
+.xd-srow>.bi{width:18px;height:18px;flex:none}
+.xd-sn{font-weight:500;display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.xd-run{font-size:11px;font-weight:500;color:#16a34a;white-space:nowrap}
+.xd-ok{width:28px;display:grid;place-items:center;color:#16a34a;flex:none}
+.xd-ok svg{width:16px;height:16px}
+.xd-spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--line2);border-top-color:var(--accent);animation:spin .8s linear infinite;flex:none}
+.xd-note{margin-right:auto;align-self:center;font-size:11.5px;color:var(--ink3)}

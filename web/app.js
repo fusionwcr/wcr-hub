@@ -79,7 +79,9 @@
   var AFTER_OPEN = [['minimize', 'ย่อลงแถบงาน'], ['hide', 'ซ่อนไปที่ถาด'], ['stay', 'ค้างไว้']];
   var isAfterOpen = function (v) { return AFTER_OPEN.some(function (x) { return x[0] === v; }); };
   var SORTS = [['last', 'ใช้ล่าสุด', -1], ['name', 'ชื่อ ก→ฮ / A→Z', 1], ['name-desc', 'ชื่อ ฮ→ก / Z→A', -1], ['email', 'อีเมล A→Z', 1], ['tag', 'แท็ก', 1], ['browser', 'เบราว์เซอร์', 1], ['pw', 'รหัสที่เซฟ มาก→น้อย', -1]];
-  var S = { settings: null, data: null, themes: [], apps: [], browsers: { chrome: true, edge: true } };
+  var S = { settings: null, data: null, themes: [], apps: [], browsers: { chrome: true, edge: true }, extraDirs: [] };
+  // โฟลเดอร์ user-data-dir เพิ่มเติม/บอท (DESIGN §21) · id → { id, label, path, display, browser, profiles }
+  var XD = new Map();
   var P = [], PK = new Map();            // โปรไฟล์ที่รวมข้อมูลผู้ใช้แล้ว
   var G = new Map(), KIDS = new Map();   // กลุ่ม: id → group · parent('' = บนสุด) → ลูกเรียงชื่อ
   var sortedCache = null;
@@ -101,7 +103,7 @@
     if (!SORTS.some(function (x) { return x[0] === o.sort; }) || o.sort === 'name-desc') o.sort = 'last';
     o.sortDir = o.sortDir > 0 ? 1 : -1;
     if (o.view !== 'tree') o.view = 'list';
-    if (['all', 'chrome', 'edge'].indexOf(o.browser) < 0) o.browser = 'all';
+    if (['all', 'chrome', 'edge', 'bot'].indexOf(o.browser) < 0) o.browser = 'all';
     o.starsFirst = o.starsFirst !== false;
     if (typeof o.theme !== 'string') o.theme = 'light';
     if (!isAfterOpen(o.afterOpen)) o.afterOpen = 'minimize';
@@ -152,8 +154,13 @@
   function normAlias(v) { return typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : null; }
   function normRaw(a) {
     return (Array.isArray(a) ? a : []).filter(function (r) {
+      if (r && r.src != null && !(typeof r.src === 'object' && typeof r.src.id === 'string')) r.src = null;
       return r && typeof r.key === 'string' && (r.browser === 'chrome' || r.browser === 'edge') && typeof r.dir === 'string';
     });
+  }
+  function setExtraDirs(a) {
+    S.extraDirs = (Array.isArray(a) ? a : []).filter(function (x) { return x && typeof x.id === 'string' && (x.browser === 'chrome' || x.browser === 'edge'); });
+    XD = new Map(S.extraDirs.map(function (x) { return [x.id, x]; }));
   }
   function normThemes(a) {
     return (Array.isArray(a) ? a : []).filter(function (t) { return t && typeof t.id === 'string' && t.colors && typeof t.colors === 'object'; })
@@ -222,6 +229,7 @@
     if (alias === bname) alias = null;
     var p = {
       raw: r, key: r.key, browser: r.browser, dir: r.dir, name: alias || bname, bname: bname, alias: alias,
+      src: r.src ? { id: r.src.id, label: String(r.src.label || 'บอท') } : null,   // โปรไฟล์จากโฟลเดอร์บอท (§21) · เปิดได้ ลบ/สร้าง/ลบรหัสไม่ได้
       color: isColor(r.color) ? r.color : hashColor(r.key), lastUsed: +r.lastUsed || 0,
       autoEmails: auto, gaiaName: r.gaiaName || '', customEmails: custom, emails: custom ? u.emails.slice() : auto,
       tags: (u.tags || []).slice(), urls: (u.urls || []).slice(), star: !!u.star,
@@ -230,7 +238,7 @@
     p.initial = initials(p.name);
     p.avCls = avCls(p.color);
     p.whenTxt = fmtWhen(p.lastUsed);
-    p.hay = [p.name, alias ? bname : '', p.dir, p.gaiaName].concat(p.emails, p.tags, p.urls).join(' ').toLowerCase();
+    p.hay = [p.name, alias ? bname : '', p.dir, p.gaiaName, p.src ? p.src.label : ''].concat(p.emails, p.tags, p.urls).join(' ').toLowerCase();
     setPw(p);
     return p;
   }
@@ -275,7 +283,8 @@
   function isFiltering() { return qWords.length > 0 || !!tagF || starOnly || pwOnly; }
   function match(p) {
     var b = S.settings.browser;
-    if (b !== 'all' && p.browser !== b) return false;
+    if (b === 'bot') { if (!p.src) return false; }
+    else if (b !== 'all' && p.browser !== b) return false;
     if (starOnly && !p.star) return false;
     if (pwOnly && !(p.pwN > 0)) return false;
     if (tagF && (tagF === '__none' ? p.tags.length : p.tags.indexOf(tagF) < 0)) return false;
@@ -436,6 +445,8 @@
         var cur = S.settings.theme, curT = themeById(cur);
         var trashOpt = { raw: '<div class="opt" data-v="__trash">' + icon('trash', 'oic') + '<span class="nm2">ถังขยะ</span>' +
           (trashN ? '<span class="trn">' + trashN + '</span>' : '') + '</div>' };
+        var xdOpt = { raw: '<div class="opt" data-v="__xd" title="เพิ่มโปรไฟล์ Chrome/Edge ที่บอทเปิดด้วยโฟลเดอร์ของตัวเอง"><span class="oic oemo">🤖</span><span class="nm2">เบราว์เซอร์อื่น / บอท</span>' +
+          (S.extraDirs.length ? '<span class="cnt">' + S.extraDirs.length + '</span>' : '') + '</div>' };
         if (hub.host && setView === 'main') {
           var ao = S.settings.afterOpen;
           return [
@@ -445,6 +456,7 @@
               AFTER_OPEN.map(function (x) { return '<button type="button" data-ao="' + x[0] + '"' + (x[0] === ao ? ' class="on"' : '') + '>' + esc(x[1]) + '</button>'; }).join('') + '</div></div>' },
             { raw: '<div class="opt" data-v="__themes">' + icon('palette', 'oic') + '<span class="nm2">ธีม</span>' +
               (curT ? '<span class="dot" style="background:' + esc((curT.colors || {}).accent || '') + '"></span><span class="cnt">' + esc(curT.name) + '</span>' : '') + icon('tri', 'oic sub-ar') + '</div>' },
+            xdOpt,
             trashOpt,
             { sep: 1 },
             { raw: '<div class="opt-h hk">คีย์ลัดเปิด/ซ่อน<kbd>' + esc(hostState.hotkey || 'Ctrl+Alt+Space') + '</kbd></div>' },
@@ -460,7 +472,7 @@
         o = o.concat(S.themes.filter(function (t) { return t.builtin; }).map(opt));
         if (mine.length) o = o.concat([{ sep: 1 }, { h: 'ธีมของฉัน / ทีม' }], mine.map(opt));
         o = o.concat([{ sep: 1 }, { v: '__new', t: 'สร้างธีมของฉัน…', pre: '<span class="sw new">+</span>' }]);
-        return hub.host ? o : o.concat([{ sep: 1 }, trashOpt]);
+        return hub.host ? o : o.concat([{ sep: 1 }, xdOpt, trashOpt]);
       },
       onShow: function () { refreshTrashN(); },
       onClose: function () { themeAsk = null; setView = 'main'; },
@@ -471,6 +483,7 @@
           return true;
         }
         if (v === '__trash') { themeCombo.hide(); openTrash(); return false; }
+        if (v === '__xd') { themeCombo.hide(); openXd(); return false; }
         var del = e.target.closest('[data-tdel]');
         if (del) { themeAsk = del.dataset.tdel; return true; }
         if (v === '__ask') {
@@ -525,7 +538,7 @@
       '<td><button class="star' + (p.star ? ' on' : '') + '" title="ติดดาว (Ctrl+D)">' + (p.star ? '★' : '☆') + '</button></td>' +
       '<td><div class="who"' + (tree ? ' style="padding-left:' + (depth * 16) + 'px"' : '') + '><div class="' + p.avCls + '" style="background:' + esc(p.color) + '">' + esc(p.initial) +
       '<span class="b ' + (p.browser === 'edge' ? 'be' : 'bc') + '"></span></div>' +
-      '<div><div class="nm"><span class="nmt" title="' + esc(p.name) + ' · คลิกเพื่อตั้งชื่อที่แสดง">' + esc(p.name) + '</span></div><div class="sub">' + sub + '</div></div></div></td>' +
+      '<div><div class="nm"><span class="nmt" title="' + esc(p.name) + ' · คลิกเพื่อตั้งชื่อที่แสดง">' + esc(p.name) + '</span>' + botBadge(p) + '</div><div class="sub">' + sub + '</div></div></div></td>' +
       '<td class="em ed-cell" title="คลิกเพื่อแก้อีเมล">' + (em.length ? '<div class="emw"><span class="mail">' + esc(em[0]) + '</span>' +
         (em.length > 1 ? '<span class="more" title="' + esc(em.slice(1).join('\n')) + '">+' + (em.length - 1) + '</span>' : '') + '</div>' : '<span class="muted">—</span>') + '</td>' +
       '<td class="tg ed-cell" title="คลิกเพื่อแก้แท็ก"><div class="tgw">' + (tags || '<span class="muted">—</span>') + '</div></td>' +
@@ -534,6 +547,12 @@
       '<td class="acts"><button class="ic ed" title="แก้ (F2)"></button><button class="ic go" title="เปิด (Enter)"></button></td></tr>';
     p.html = h; p.hd = depth;
     return h;
+  }
+  // ป้าย 🤖 ของโปรไฟล์จากโฟลเดอร์บอท (§21) · tooltip = ที่อยู่โฟลเดอร์
+  function botBadge(p) {
+    if (!p.src) return '';
+    var x = XD.get(p.src.id);
+    return '<span class="botb" title="' + esc('โฟลเดอร์บอท: ' + (x ? x.display || x.path : p.src.label) + '\nเปิดได้ · ลบโปรไฟล์/ลบรหัสจากที่นี่ไม่ได้') + '">🤖 ' + esc(p.src.label) + '</span>';
   }
   function pwCell(p) {
     var it = p.pw;
@@ -703,9 +722,11 @@
     requestAnimationFrame(function () { if (rowsPending) renderRows(); });
   }
   function renderChrome() {
-    var nC = 0, nE = 0, nS = 0, nP = 0;
-    P.forEach(function (p) { if (p.browser === 'edge') nE++; else nC++; if (p.star) nS++; if (p.pwN > 0) nP++; });
+    var nC = 0, nE = 0, nS = 0, nP = 0, nB = 0;
+    P.forEach(function (p) { if (p.browser === 'edge') nE++; else nC++; if (p.star) nS++; if (p.pwN > 0) nP++; if (p.src) nB++; });
     $('n-all').textContent = P.length; $('n-chrome').textContent = nC; $('n-edge').textContent = nE; $('n-star').textContent = nS;
+    // ปุ่ม 🤖 (เฉพาะโปรไฟล์บอท) โผล่เมื่อมีโปรไฟล์บอท หรือกำลังกรองอยู่
+    $('n-bot').textContent = nB; $('segbot').hidden = !(nB || S.settings.browser === 'bot');
     // ปุ่มกรอง 🔑 โผล่เฉพาะเมื่อมีโปรไฟล์ที่เซฟรหัสไว้ (ไม่มี = ไม่รก) · กดอยู่แล้วยังโชว์ไว้ให้กดออกได้
     $('n-pw').textContent = nP; $('pwF').hidden = !(nP || pwOnly); $('pwF').classList.toggle('on', pwOnly);
     document.body.classList.toggle('nopw', PWS.unavailable);
@@ -758,8 +779,11 @@
   /* ================= actions ================= */
   function openProfile(p, withUrls) {
     var urls = withUrls ? p.urls.filter(function (u) { return URL_RE.test(u); }).slice(0, 10) : [];
-    toast((withUrls ? 'เปิด ' : 'เปิดเปล่า ') + p.name + (urls.length ? ' + ' + urls.map(host).join(', ') : ''));
-    return hub.api('POST', '/api/open', { browser: p.browser, dir: p.dir, urls: urls })
+    var body = { browser: p.browser, dir: p.dir, urls: urls };
+    if (p.src) body.src = p.src.id;
+    // โปรไฟล์บอท: บอทที่เปิดด้วย --remote-debugging-port เกาะหน้าต่างที่คนเปิดไม่ได้ → เตือนให้ปิดก่อนบอทใช้
+    toast((withUrls ? 'เปิด ' : 'เปิดเปล่า ') + p.name + (urls.length ? ' + ' + urls.map(host).join(', ') : '') + (p.src ? ' · ถ้าบอทจะใช้โปรไฟล์นี้ ให้ปิดหน้าต่างนี้ก่อน' : ''), false, p.src ? 6000 : 0);
+    return hub.api('POST', '/api/open', body)
       .then(function (r) { afterOpened(); return r; },
         function (e) { toast('เปิดไม่สำเร็จ: ' + e.message, true); throw e; });
   }
@@ -974,7 +998,7 @@
       '<input class="pp-q" placeholder="ค้นเว็บ / ชื่อผู้ใช้…" autocomplete="off" spellcheck="false" hidden>' +
       '<div class="pp-cols"><span>เว็บ</span><span>ชื่อผู้ใช้</span><span></span><span>ใช้ล่าสุด</span><span></span></div>' +
       '<div class="pp-list"><div class="pp-empty">กำลังโหลด…</div></div>' +
-      '<div class="pp-foot"><span>ไม่แสดงรหัสผ่าน · เห็นแค่เว็บและชื่อผู้ใช้</span><button class="pp-all" type="button" hidden title="ลบรหัสที่เซฟทั้งหมดของโปรไฟล์นี้ (มีหน้ายืนยัน)">ลบทั้งหมด</button></div>';
+      '<div class="pp-foot"><span>ไม่แสดงรหัสผ่าน · เห็นแค่เว็บและชื่อผู้ใช้' + (p.src ? ' · โปรไฟล์บอท ดูได้อย่างเดียว' : '') + '</span><button class="pp-all" type="button" hidden title="ลบรหัสที่เซฟทั้งหมดของโปรไฟล์นี้ (มีหน้ายืนยัน)">ลบทั้งหมด</button></div>';
     document.body.appendChild(el);
     var me = pwPop = { el: el, key: p.key, p: p, browser: p.browser, rect: td.getBoundingClientRect(), items: null };
     placePwPop();
@@ -1009,7 +1033,7 @@
       el.querySelector('.pp-n').textContent = fresh.count + ' รายการ · ' + fresh.accounts + ' บัญชี';
       var wasHidden = q.hidden;
       q.hidden = me.items.length <= 8;
-      el.querySelector('.pp-all').hidden = !me.items.length || !me.items.some(function (x) { return x.realm; });
+      el.querySelector('.pp-all').hidden = !!p.src || !me.items.length || !me.items.some(function (x) { return x.realm; });
       drawPwList();
       placePwPop();
       if (!q.hidden && wasHidden && !anyModal()) q.focus();
@@ -1030,7 +1054,7 @@
         '<span class="pp-user" title="' + esc(x.username) + '">' + (x.username ? esc(x.username) : '<i>(ไม่มีชื่อผู้ใช้)</i>') + '</span>' +
         '<span class="pp-st"' + (st ? ' title="' + esc(st[bn]) + '">☁' : '>') + '</span>' +
         '<span class="pp-when"' + (x.timesUsed ? ' title="ใช้ ' + x.timesUsed + ' ครั้ง"' : '') + '>' + fmtWhen(x.lastUsed) + '</span>' +
-        (x.realm ? '<button class="pp-del" type="button" data-i="' + pwPop.items.indexOf(x) + '" title="ลบรายการนี้">' + icon('trash') + '</button>' : '<span></span>') + '</div>';
+        (x.realm && !pwPop.p.src ? '<button class="pp-del" type="button" data-i="' + pwPop.items.indexOf(x) + '" title="ลบรายการนี้">' + icon('trash') + '</button>' : '<span></span>') + '</div>';
     }).join('') || '<div class="pp-empty">' + (f ? 'ไม่เจอที่ตรงกับคำค้น' : 'ไม่มีรหัสที่เซฟ') + '</div>';
   }
 
@@ -1040,6 +1064,7 @@
   function brImport(bn) { return bn === 'edge' ? 'Edge' : 'Chrome'; }
   function openPwDel(me, items) {
     var p = me.p, all = !items, list = all ? me.items : items;
+    if (p.src) return;   // โปรไฟล์บอท: ลบรหัสจาก WCR Hub ไม่ได้ (server ก็ปฏิเสธ)
     closeCombos();
     pdel = { me: me, p: p, items: items, n: list.length, running: null, busy: false };
     paintAv($('pd-av'), p);
@@ -1286,7 +1311,7 @@
     if (m) {
       if (k === 'Escape') {
         if (m.id === 'te-scrim') closeThemeEditor(false); else if (m.id === 'tm-scrim') closeTagManager();
-        else if (m.id === 'dl-scrim') closeDelete(); else if (m.id === 'tr-scrim') closeTrash(); else if (m.id === 'pd-scrim') closePwDel(); else closeModal();
+        else if (m.id === 'dl-scrim') closeDelete(); else if (m.id === 'tr-scrim') closeTrash(); else if (m.id === 'xd-scrim') { if (!xdEscInline()) closeXd(); } else if (m.id === 'pd-scrim') closePwDel(); else closeModal();
       }
       return;
     }
@@ -1383,14 +1408,16 @@
     $('m-ren').textContent = 'เปลี่ยนชื่อใน ' + brName(p) + ' ↗';
     $('m-ren').title = 'เปิดโปรไฟล์นี้ใน ' + brName(p) + ' เพื่อเปลี่ยนชื่อจริง';
     $('m-ahint').hidden = true;
+    // โปรไฟล์บอท (§21): ไม่มีปุ่มลบโปรไฟล์ / ลิงก์เปลี่ยนชื่อใน browser (บอทพึ่งโปรไฟล์นี้อยู่)
+    $('m-ren').hidden = !!p.src; $('m-del').hidden = !!p.src;
     modalSub(p);
-    $('m-dir').textContent = 'โฟลเดอร์: ' + p.dir; $('m-last').textContent = 'ใช้ล่าสุด: ' + p.whenTxt;
+    $('m-dir').textContent = 'โฟลเดอร์: ' + p.dir + (p.src ? ' · 🤖 ' + p.src.label : ''); $('m-last').textContent = 'ใช้ล่าสุด: ' + p.whenTxt;
     $('m-mails').querySelector('input').value = ''; $('m-tags').querySelector('input').value = '';
     drawModal(); $('scrim').classList.add('open');
     setTimeout(function () { var a = $('m-alias'); a.focus(); a.select(); }, 30);
   }
   function modalSub(p) {
-    $('m-sub').textContent = (p.browser === 'edge' ? 'Microsoft Edge' : 'Google Chrome') + (p.gaiaName ? ' · ' + p.gaiaName : '') +
+    $('m-sub').textContent = (p.browser === 'edge' ? 'Microsoft Edge' : 'Google Chrome') + (p.src ? ' · 🤖 ' + p.src.label : '') + (p.gaiaName ? ' · ' + p.gaiaName : '') +
       (p.alias ? ' · ชื่อใน ' + brName(p) + ': ' + p.bname : '');
   }
   // หลังรีโหลดรายชื่อ (เช่น กลับจากเปลี่ยนชื่อใน Chrome) → modal ที่เปิดค้างใช้ชื่อใหม่ของ browser
@@ -1406,7 +1433,7 @@
     edge: 'หรือคลิกรูปโปรไฟล์มุมซ้ายบน → จัดการการตั้งค่าโปรไฟล์'
   };
   function openBrowserRename(p) {
-    var a = $('m-ren'); if (a.classList.contains('busy')) return;
+    var a = $('m-ren'); if (a.classList.contains('busy') || p.src) return;
     a.classList.add('busy');
     hub.api('POST', '/api/open-settings', { browser: p.browser, dir: p.dir }).then(function (r) {
       var page = r && typeof r.page === 'string' ? r.page : '', bn = brName(p), direct = !!(r && r.direct);
@@ -1790,7 +1817,7 @@
     return flushData().then(function () { return hub.api('POST', '/api/restore-profile', { trashId: tid }); }).then(function (r) {
       trashN = Math.max(0, trashN - 1);
       return hub.boot().then(function (b) {
-        S.data = normData(b.data); reindexGroups();
+        S.data = normData(b.data); reindexGroups(); setExtraDirs(b.extraDirs);
         var raw = normRaw(b.profiles); rawSig = JSON.stringify(raw); rebuildAll(raw);
         var key = r && r.key;
         if (key && PK.has(key)) { flash([key]); revealKey(key); selKey = key; }
@@ -1833,7 +1860,7 @@
   }
   function closeTrash() { $('tr-scrim').classList.remove('open'); }
   function bindDelete() {
-    $('m-del').onclick = function () { if (editing) openDelete(editing); };
+    $('m-del').onclick = function () { if (editing && !editing.src) openDelete(editing); };
     $('dl-go').onclick = doDelete;
     $('dl-cancel').onclick = closeDelete; $('dl-x').onclick = closeDelete;
     $('dl-force').addEventListener('change', drawDelete);
@@ -1853,6 +1880,134 @@
         if (!r) return;
         trashItems = (trashItems || []).filter(function (i) { return i.trashId !== tid; }); drawTrash();
       });
+    });
+  }
+
+  /* ================= เบราว์เซอร์อื่น / บอท (DESIGN §21) ================= */
+  // โฟลเดอร์ user-data-dir ที่บอทเปิด Chrome/Edge ของตัวเอง · server เก็บทะเบียนใน data\extra-dirs.json
+  // WCR Hub อ่าน/เปิดได้อย่างเดียว · ค้นหา = ตอนกดปุ่มเท่านั้น (สแกนดิสก์ ~1–5 วิ)
+  var xd = { ask: null, sug: null, busy: false, finding: false };
+  function xdMsg(t, err) { var m = $('xd-msg'); m.hidden = !t; m.textContent = t || ''; m.classList.toggle('err', !!err); }
+  function brIcon(b) { return '<svg class="bi"><use href="#i-' + (b === 'edge' ? 'edge' : 'chrome') + '"/></svg>'; }
+  function openXd() {
+    closeFloating(); closeCombos();
+    xd.ask = null; xd.sug = null; xdMsg('');
+    $('xd-path').value = ''; $('xd-sug').hidden = true; $('xd-sug').innerHTML = '';
+    drawXd(); $('xd-scrim').classList.add('open');
+    hub.api('GET', '/api/extra-dirs').then(function (r) { if (r && Array.isArray(r.items)) { setExtraDirs(r.items); drawXd(); } }, function () {});
+    setTimeout(function () { $('xd-find').focus(); }, 30);
+  }
+  function closeXd() { $('xd-scrim').classList.remove('open'); xd.ask = null; }
+  function xdEscInline() { if (xd.ask) { xd.ask = null; drawXd(); return true; } return false; }
+  function drawXd() {
+    var list = S.extraDirs;
+    $('xd-list').innerHTML = list.length ? list.map(function (x) {
+      if (xd.ask === x.id) {
+        return '<div class="xd-row confirm" data-id="' + esc(x.id) + '"><span class="ask">เอา <b>' + esc(x.label) + '</b> ออกจากรายการ?<br><span class="sub2">ไฟล์ของบอทไม่ถูกแตะ · แท็ก/โน้ตเก็บไว้ เพิ่มกลับมาเมื่อไรก็กลับมาเอง</span></span>' +
+          '<button class="btn sm" type="button" data-no>ยกเลิก</button><button class="btn danger sm" type="button" data-yes>เอาออก</button></div>';
+      }
+      var n = +x.profiles;
+      return '<div class="xd-row" data-id="' + esc(x.id) + '">' +
+        '<div class="seg ico xd-br">' + ['chrome', 'edge'].map(function (b) {
+          return '<button type="button" data-b="' + b + '"' + (x.browser === b ? ' class="on"' : '') + ' title="เปิดด้วย ' + (b === 'edge' ? 'Edge' : 'Chrome') + '">' + brIcon(b) + '</button>';
+        }).join('') + '</div>' +
+        '<div class="xd-t"><input class="xd-lbl" value="' + esc(x.label) + '" maxlength="40" spellcheck="false" autocomplete="off" title="ชื่อป้าย 🤖 ในรายการ · คลิกเพื่อแก้">' +
+        '<div class="sub" title="' + esc(x.path) + '">' + esc(x.display || x.path) + '</div></div>' +
+        '<span class="xd-n' + (n < 0 ? ' bad' : '') + '" title="' + (n < 0 ? 'หาโฟลเดอร์หรือไฟล์ Local State ไม่เจอ' : 'จำนวนโปรไฟล์ในโฟลเดอร์นี้') + '">' + (n < 0 ? '⚠ ไม่พบ' : n + ' โปรไฟล์') + '</span>' +
+        '<button class="ic xd-del" type="button" title="เอาออกจากรายการ (ไม่ลบไฟล์ของบอท)">' + icon('x') + '</button></div>';
+    }).join('') : '<div class="xd-empty">ยังไม่มีโฟลเดอร์บอท · กด <b>ค้นหา</b> หรือวางที่อยู่โฟลเดอร์ด้านล่าง</div>';
+  }
+  function drawSug() {
+    var r = xd.sug, el = $('xd-sug');
+    if (xd.finding) { el.hidden = false; el.innerHTML = '<div class="xd-empty"><span class="xd-spin"></span>กำลังค้นหาในเครื่อง… (ไม่เกิน ~5 วิ)</div>'; return; }
+    if (!r) { el.hidden = true; return; }
+    el.hidden = false;
+    var it = Array.isArray(r.items) ? r.items : [];
+    el.innerHTML = '<div class="xd-sh">' + (it.length ? 'เจอ ' + it.length + ' โฟลเดอร์ · ใช้ล่าสุดอยู่บน' : 'ไม่เจอโฟลเดอร์บอทในเครื่อง · วางที่อยู่เองในช่องด้านบนได้') + (r.truncated ? ' · ค้นไม่ครบ (หมดเวลา)' : '') + '</div>' +
+      it.map(function (x, i) {
+        var names = (x.names || []).join(', '), have = XD.has(x.id);   // สดจากรายการปัจจุบัน (เอาออกแล้วกดเพิ่มกลับได้)
+        return '<div class="xd-srow">' + brIcon(x.browser) +
+          '<div class="xd-t"><div class="xd-sn">' + esc(x.label) + (x.running ? '<span class="xd-run" title="มี ' + (x.browser === 'edge' ? 'Edge' : 'Chrome') + ' ที่ใช้โฟลเดอร์นี้เปิดอยู่ตอนนี้">● เปิดอยู่</span>' : '') + '</div>' +
+          '<div class="sub" title="' + esc(x.path + (names ? '\nโปรไฟล์: ' + names : '')) + '">' + esc(x.display || x.path) + ' · ' + (+x.profiles || 0) + ' โปรไฟล์ · ' + esc(fmtWhen(+x.modified)) + '</div></div>' +
+          (have ? '<span class="xd-ok" title="อยู่ในรายการแล้ว">' + icon('check') + '</span>'
+            : '<button class="btn sm" type="button" data-add="' + i + '" title="เพิ่มโฟลเดอร์นี้">' + icon('plus', 'bi') + 'เพิ่ม</button>') + '</div>';
+      }).join('');
+  }
+  function findXd() {
+    if (xd.finding) return;
+    xd.finding = true; xdMsg(''); drawSug(); $('xd-find').disabled = true;
+    hub.api('GET', '/api/extra-dirs/suggest').then(function (r) { xd.sug = r || { items: [] }; }, function (e) { xd.sug = null; xdMsg('ค้นหาไม่สำเร็จ: ' + e.message, true); })
+      .then(function () { xd.finding = false; $('xd-find').disabled = false; drawSug(); });
+  }
+  function afterXdChange(items, msg) {
+    setExtraDirs(items); drawXd(); if (xd.sug) drawSug();
+    if (themeCombo.open) themeCombo.fill();
+    if (msg) toast(msg);
+    reload(false);   // รายชื่อโปรไฟล์ใหม่ (เพิ่ม → "เจอโปรไฟล์ใหม่ n ตัว" · เอาออก/เปลี่ยนป้าย → อัปเดตแถว)
+  }
+  function addXd(path, browser, btn) {
+    if (xd.busy) return;
+    var body = { path: path }; if (browser) body.browser = browser;
+    xd.busy = true; if (btn) btn.disabled = true; xdMsg('');
+    hub.api('POST', '/api/extra-dirs', body).then(function (r) {
+      $('xd-path').value = '';
+      var x = (r.items || []).filter(function (i) { return i.id === r.id; })[0];
+      afterXdChange(r.items, x && x.profiles === 0 ? 'เพิ่ม 🤖 ' + x.label + ' แล้ว · ยังไม่มีโปรไฟล์ในโฟลเดอร์นี้' : null);
+    }, function (e) { xdMsg(e.message, true); if (btn) btn.disabled = false; })
+      .then(function () { xd.busy = false; });
+  }
+  // key ของโปรไฟล์บอทมีชื่อ browser อยู่ (chrome@id|dir) → เปลี่ยน browser = ย้ายแท็ก/โน้ต/ดาวไป key ใหม่
+  function moveBotKeys(from, to) {
+    var pr = S.data.profiles, moved = 0;
+    Object.keys(pr).forEach(function (k) { if (k.indexOf(from) === 0) { var nk = to + k.slice(from.length); if (!pr[nk]) pr[nk] = pr[k]; delete pr[k]; moved++; } });
+    if (moved) { saveData(); flushData(); }
+  }
+  function updXd(id, patch) {
+    var old = XD.get(id); if (!old) return;
+    xdMsg('');
+    hub.api('PUT', '/api/extra-dirs/' + encodeURIComponent(id), patch).then(function (r) {
+      if (patch.browser && patch.browser !== old.browser) moveBotKeys(old.browser + '@' + id + '|', patch.browser + '@' + id + '|');
+      afterXdChange(r.items, patch.browser ? '🤖 ' + old.label + ' → เปิดด้วย ' + (patch.browser === 'edge' ? 'Edge' : 'Chrome') : null);
+    }, function (e) { xdMsg(e.message, true); drawXd(); });
+  }
+  function delXd(id) {
+    var x = XD.get(id);
+    hub.api('DELETE', '/api/extra-dirs/' + encodeURIComponent(id)).then(function (r) {
+      xd.ask = null;
+      if (S.settings.browser === 'bot' && !(r.items || []).length) { S.settings.browser = 'all'; saveSettings(); }
+      afterXdChange(r.items, 'เอา 🤖 ' + (x ? x.label : '') + ' ออกแล้ว · ไฟล์ของบอทไม่ถูกแตะ');
+    }, function (e) { xdMsg(e.message, true); });
+  }
+  function bindXd() {
+    $('xd-x').onclick = closeXd; $('xd-done').onclick = closeXd;
+    $('xd-scrim').addEventListener('mousedown', function (e) { if (e.target === $('xd-scrim')) closeXd(); });
+    $('xd-find').onclick = findXd;
+    $('xd-addbtn').onclick = function () { var v = $('xd-path').value.trim(); if (v) addXd(v, null, $('xd-addbtn')); else $('xd-path').focus(); };
+    $('xd-path').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('xd-addbtn').click(); } });
+    $('xd-path').addEventListener('input', function () { $('xd-addbtn').disabled = false; });
+    $('xd-list').addEventListener('click', function (e) {
+      var row = e.target.closest('.xd-row'); if (!row) return;
+      var id = row.dataset.id;
+      if (e.target.closest('[data-no]')) { xd.ask = null; drawXd(); return; }
+      if (e.target.closest('[data-yes]')) { delXd(id); return; }
+      if (e.target.closest('.xd-del')) { xd.ask = id; drawXd(); var y = $('xd-list').querySelector('[data-no]'); if (y) y.focus(); return; }
+      var b = e.target.closest('.xd-br button'); if (b && !b.classList.contains('on')) updXd(id, { browser: b.dataset.b });
+    });
+    $('xd-list').addEventListener('keydown', function (e) {
+      if (!e.target.matches('.xd-lbl')) return;
+      if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); var x = XD.get(e.target.closest('.xd-row').dataset.id); e.target.value = x ? x.label : ''; e.target.blur(); }
+    });
+    $('xd-list').addEventListener('focusout', function (e) {
+      if (!e.target.matches('.xd-lbl')) return;
+      var id = e.target.closest('.xd-row').dataset.id, x = XD.get(id), v = e.target.value.trim();
+      if (!x || v === x.label) return;
+      if (!v) { e.target.value = x.label; return; }
+      updXd(id, { label: v });
+    });
+    $('xd-sug').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-add]'); if (!b || !xd.sug || b.disabled) return;
+      var x = xd.sug.items[+b.dataset.add]; if (x) addXd(x.path, x.browser, b);
     });
   }
 
@@ -2023,6 +2178,7 @@
     if (!S.themes.length) S.themes = [{ id: 'light', name: 'สว่าง · ฟ้า', radius: 10, tagStrength: 100, decoration: null, colors: Object.assign({}, DEF_COLORS), builtin: true }];
     S.apps = normApps(b.apps);
     reindexGroups();
+    setExtraDirs(b.extraDirs);
     var raw = normRaw(b.profiles);
     rawSig = JSON.stringify(raw);
     rebuildAll(raw);
@@ -2052,13 +2208,13 @@
   // ให้แอปใน iframe ใช้
   hub._profiles = function () {
     return P.map(function (p) {
-      return { key: p.key, browser: p.browser, dir: p.dir, name: p.name, browserName: p.bname, alias: p.alias, color: p.color, emails: p.emails.slice(), autoEmails: p.autoEmails.slice(),
+      return { key: p.key, browser: p.browser, dir: p.dir, src: p.src ? { id: p.src.id, label: p.src.label } : null, name: p.name, browserName: p.bname, alias: p.alias, color: p.color, emails: p.emails.slice(), autoEmails: p.autoEmails.slice(),
         tags: p.tags.slice(), urls: p.urls.slice(), star: p.star, lastUsed: p.lastUsed, group: p.group, groupName: p.group ? gName(p.group) : '' };
     });
   };
   hub._open = function (key, withUrls) {
     var p = PK.get(key);
-    if (!p) P.forEach(function (x) { if (!p && x.dir === key && x.browser === 'chrome') p = x; });
+    if (!p) P.forEach(function (x) { if (!p && x.dir === key && x.browser === 'chrome' && !x.src) p = x; });
     if (!p) return Promise.reject(new Error('ไม่พบโปรไฟล์ ' + key));
     return openProfile(p, withUrls !== false);
   };
@@ -2072,7 +2228,7 @@
 
   function boot() {
     rowsEl = $('rows'); tblEl = $('tbl'); qEl = $('q');
-    bindStatic(); bindRows(); bindDnD(); bindModal(); bindTagManager(); bindThemeEditor(); bindNP(); bindDelete(); bindHost();
+    bindStatic(); bindRows(); bindDnD(); bindModal(); bindTagManager(); bindThemeEditor(); bindNP(); bindDelete(); bindXd(); bindHost();
     start();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

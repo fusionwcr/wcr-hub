@@ -77,6 +77,7 @@
       <button data-b="all">ทั้งหมด <span class="n" id="n-all"></span></button>
       <button data-b="chrome" title="Chrome"><svg class="bi"><use href="#i-chrome"/></svg><span class="lbl">Chrome</span> <span class="n" id="n-chrome"></span></button>
       <button data-b="edge" title="Edge"><svg class="bi"><use href="#i-edge"/></svg><span class="lbl">Edge</span> <span class="n" id="n-edge"></span></button>
+      <button data-b="bot" id="segbot" title="เฉพาะโปรไฟล์จากโฟลเดอร์บอท / เบราว์เซอร์อื่น (⚙ → เบราว์เซอร์อื่น / บอท)" hidden><span class="be">🤖</span> <span class="n" id="n-bot"></span></button>
     </div>
     <button class="toggle" id="starF" title="เฉพาะที่ติดดาว"><span class="st">★</span><span class="n" id="n-star"></span></button>
     <button class="toggle pwf" id="pwF" title="เฉพาะโปรไฟล์ที่มีรหัสผ่านที่เซฟ" hidden><span class="st">🔑</span><span class="n" id="n-pw"></span></button>
@@ -243,6 +244,28 @@ hub.on('theme', vars => …)                 // สีธีมมาเอง�
     </div>
     <div class="m-body tr-body" id="tr-list"></div>
     <div class="m-foot"><button class="btn primary" id="tr-done">เสร็จ</button></div>
+  </div>
+</div>
+
+<!-- modal: เบราว์เซอร์อื่น / บอท (DESIGN §21) -->
+<div class="scrim" id="xd-scrim">
+  <div class="modal xd" role="dialog" aria-modal="true">
+    <div class="m-head">
+      <div class="xd-ic">🤖</div>
+      <div class="m-ttl"><h2>เบราว์เซอร์อื่น / บอท</h2><div class="sub">Chrome/Edge ที่บอทเปิดด้วยโฟลเดอร์ของตัวเอง (--user-data-dir) · WCR Hub อ่านและเปิดได้อย่างเดียว</div></div>
+      <button class="ic x" id="xd-x" title="ปิด (Esc)"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div class="m-body xd-body">
+      <div class="xd-list" id="xd-list"></div>
+      <div class="xd-add">
+        <input class="fin" id="xd-path" placeholder="วางที่อยู่โฟลเดอร์ เช่น %LOCALAPPDATA%\my-bot\chrome-profile" autocomplete="off" spellcheck="false">
+        <button class="btn" id="xd-addbtn" title="เพิ่มโฟลเดอร์นี้ (Enter)"><svg class="bi"><use href="#i-plus"/></svg></button>
+        <button class="btn primary" id="xd-find" title="ค้นหาโฟลเดอร์บอทในเครื่อง (~1–5 วิ)"><svg class="bi"><use href="#i-search"/></svg>ค้นหา</button>
+      </div>
+      <div class="xd-msg" id="xd-msg" hidden></div>
+      <div class="xd-sug" id="xd-sug" hidden></div>
+    </div>
+    <div class="m-foot"><span class="sub xd-note" title="กันบอทพัง: โปรไฟล์บอทลบ/เปลี่ยนชื่อใน browser/ลบรหัสจาก WCR Hub ไม่ได้">🔒 โปรไฟล์บอท: เปิด · ติดแท็ก · ตั้งชื่อเล่นได้ · ลบไม่ได้</span><button class="btn primary" id="xd-done">เสร็จ</button></div>
   </div>
 </div>
 

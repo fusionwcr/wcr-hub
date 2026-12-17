@@ -7,6 +7,7 @@
   -HostPid = โหมดหน้าต่างลอย (§16): WcrHub.exe อ่านบรรทัด URL= จาก stdout · server ดับเมื่อ host หาย
   ทดสอบ fallback แบบ TcpListener: ตั้ง env WCRHUB_FORCE_TCP=1 ก่อนรัน
   ทดสอบสร้าง/ลบโปรไฟล์กับ user-data-dir ชั่วคราว: env WCRHUB_CHROME_USERDATA / WCRHUB_EDGE_USERDATA = โฟลเดอร์ (DESIGN §18)
+  โฟลเดอร์ user-data-dir เพิ่มเติม (บอท): data\extra-dirs.json + /api/extra-dirs* (DESIGN §21 · อ่าน/เปิดได้อย่างเดียว)
 #>
 [CmdletBinding()]
 param(
@@ -342,10 +343,332 @@ function Save-Cache {
   catch { Write-HubLog ('cache save failed: ' + $_.Exception.Message) }
 }
 
+# =====================================================================
+#  โฟลเดอร์ user-data-dir เพิ่มเติม — Chrome/Edge ของบอทที่เปิดด้วย --user-data-dir ของตัวเอง (DESIGN §21)
+#  - ทะเบียนอยู่ data\extra-dirs.json · server เขียนเองเท่านั้น (ผ่าน /api/extra-dirs ที่ตรวจทุกช่อง)
+#    ไม่เก็บใน settings.json เพราะหน้าเว็บ/host เขียน settings.json ทั้งก้อนโดยไม่ตรวจ และ path นี้ไปอยู่ใน argument ตอนเปิด browser
+#  - อ่านอย่างเดียว (Local State · Preferences · สำเนา Login Data) · ห้ามเขียนอะไรลงโฟลเดอร์เหล่านี้
+#  - source key ของโปรไฟล์ = '<browser>@<id>' (id = sha1 ของ path เต็มตัวพิมพ์เล็ก 10 ตัวแรก) → key = '<browser>@<id>|<dir>'
+#    โฟลเดอร์หลักยังเป็น 'chrome' / 'edge' → key 'chrome|Profile 4' เหมือนเดิมทุกตัว
+# =====================================================================
+$script:ExtraPath = [IO.Path]::Combine($DataRoot, 'extra-dirs.json')
+$script:ExtraMax = 20
+$script:ExtraIdRx = '^[0-9a-f]{10}\z'
+$script:Extra = $null
+$script:ExtraById = @{}
+$script:LabelBad = [regex]::new('[\p{Cc}]')
+
+function Get-ExtraId([string]$full) {
+  $sha = [System.Security.Cryptography.SHA1]::Create()
+  try { $hb = $sha.ComputeHash($script:Utf8.GetBytes($full.ToLowerInvariant())) } finally { $sha.Dispose() }
+  return ([BitConverter]::ToString($hb, 0, 5).Replace('-', '').ToLowerInvariant())
+}
+# path ที่ผู้ใช้ส่งมา → path เต็ม (ไม่มี \ ท้าย) หรือ $null ถ้ารูปแบบไม่ผ่าน · ต้องเป็นไดรฟ์ในเครื่อง (ไม่รับ \\server\share) อย่างน้อย 1 ชั้น
+function ConvertTo-ExtraPath([string]$raw) {
+  if ($null -eq $raw) { return $null }
+  $t = [Environment]::ExpandEnvironmentVariables($raw.Trim().Trim('"').Trim())
+  if ($t.Length -lt 4 -or $t.Length -gt 260 -or $t.Contains('"') -or $script:LabelBad.IsMatch($t)) { return $null }
+  if (-not [regex]::IsMatch($t, '^[A-Za-z]:\\')) { return $null }
+  try { $full = [IO.Path]::GetFullPath($t).TrimEnd('\') } catch { return $null }
+  if ($full.Length -lt 4 -or -not [regex]::IsMatch($full, '^[A-Za-z]:\\[^\\]')) { return $null }
+  return $full
+}
+function Test-UnderPath([string]$full, [string]$root) {
+  $r = $root.TrimEnd('\')
+  return ([string]::Equals($full, $r, [StringComparison]::OrdinalIgnoreCase) -or $full.StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase))
+}
+# โฟลเดอร์หลักของ Chrome/Edge (ของจริง + ที่ชี้ทดสอบ) และทุกอย่างใต้ data\ ของ WCR Hub = ห้ามเพิ่มเป็นโฟลเดอร์บอท
+function Test-ProtectedUd([string]$full) {
+  foreach ($d in @($script:DefaultUd.chrome, $script:DefaultUd.edge, $script:Browsers.chrome.UserData, $script:Browsers.edge.UserData)) {
+    if ([string]::Equals($full, ([string]$d).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  }
+  return (Test-UnderPath $full $DataRoot)
+}
+# ชื่อเริ่มต้น: ชื่อโฟลเดอร์ท้าย · ถ้าเป็นชื่อกลางๆ (User Data · chrome-profile · data …) ใช้ชื่อโฟลเดอร์แม่ (เช่น my-bot\chrome-profile → my-bot)
+function Get-ExtraLabel([string]$full) {
+  $seg = $full.Split([char[]]@([char]'\'), [StringSplitOptions]::RemoveEmptyEntries)
+  $lb = [string]$seg[$seg.Count - 1]
+  if ($seg.Count -ge 3 -and [regex]::IsMatch($lb, '(?i)^(user ?data|.*profile.*|chrome|edge|msedge|data|browser|userdata|ud)$')) { $lb = [string]$seg[$seg.Count - 2] }
+  if ($lb.Length -gt 40) { $lb = $lb.Substring(0, 40) }
+  return $lb
+}
+function Get-DisplayPath([string]$full) {
+  foreach ($pr in @(@($env:LOCALAPPDATA, '%LOCALAPPDATA%'), @($env:USERPROFILE, '%USERPROFILE%'))) {
+    if ($pr[0] -and (Test-UnderPath $full $pr[0])) { return $pr[1] + $full.Substring(([string]$pr[0]).TrimEnd('\').Length) }
+  }
+  return $full
+}
+function Test-ExtraLabel($v) { return ($v -is [string] -and $v.Trim().Length -ge 1 -and $v.Trim().Length -le 40 -and -not $script:LabelBad.IsMatch($v)) }
+
+function Update-ExtraIndex {
+  $script:ExtraById = @{}
+  foreach ($x in $script:Extra) { $script:ExtraById[[string]$x.id] = $x }
+}
+function Initialize-Extra {
+  if ($null -ne $script:Extra) { return }
+  $list = [System.Collections.Generic.List[object]]::new()
+  $o = $null
+  if ([IO.File]::Exists($script:ExtraPath)) {
+    try { Initialize-Json; $o = $script:Js.DeserializeObject((Read-SharedText $script:ExtraPath)) } catch { Write-HubLog 'bad extra-dirs.json' }
+  }
+  $ids = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  if ($o -is [Collections.IDictionary] -and $o['items'] -is [Collections.IList]) {
+    foreach ($x in $o['items']) {
+      if ($list.Count -ge $script:ExtraMax) { break }
+      if (-not ($x -is [Collections.IDictionary])) { continue }
+      $full = ConvertTo-ExtraPath ([string]$x['path'])
+      $xb = [string]$x['browser']
+      if ($null -eq $full -or ($xb -cne 'chrome' -and $xb -cne 'edge') -or (Test-ProtectedUd $full)) { continue }
+      $xid = Get-ExtraId $full
+      if (-not $ids.Add($xid)) { continue }
+      $lb = $x['label']; if (-not (Test-ExtraLabel $lb)) { $lb = Get-ExtraLabel $full }
+      $list.Add([ordered]@{ id = $xid; label = ([string]$lb).Trim(); path = $full; browser = $xb })
+    }
+  }
+  $script:Extra = $list
+  Update-ExtraIndex
+}
+function Save-Extra {
+  $arr = [System.Collections.Generic.List[object]]::new()
+  foreach ($x in $script:Extra) { $arr.Add([ordered]@{ id = [string]$x.id; label = [string]$x.label; path = [string]$x.path; browser = [string]$x.browser }) }
+  Write-AtomicText $script:ExtraPath (ConvertTo-HubJson ([ordered]@{ version = 1; items = $arr.ToArray() })) $false
+  Update-ExtraIndex
+  $script:ProfMemo = @{ Sig = $null; Json = $null }
+  $script:Pw.Dirty = $true
+}
+# source key → @{ Sk; Bn; UserData; Src } · ไม่รู้จัก = $null
+function Resolve-Source([string]$sk) {
+  if ($sk -ceq 'chrome' -or $sk -ceq 'edge') { return @{ Sk = $sk; Bn = $sk; UserData = [string]$script:Browsers[$sk].UserData; Src = $null } }
+  $rm = [regex]::Match([string]$sk, '^(chrome|edge)@([0-9a-f]{10})\z')
+  if (-not $rm.Success) { return $null }
+  Initialize-Extra
+  $x = $script:ExtraById[$rm.Groups[2].Value]
+  if ($null -eq $x -or [string]$x.browser -cne $rm.Groups[1].Value) { return $null }
+  return @{ Sk = [string]$sk; Bn = [string]$x.browser; UserData = [string]$x.path; Src = $x }
+}
+function Get-SourceKeys {
+  Initialize-Extra
+  $l = [System.Collections.Generic.List[string]]::new()
+  $l.Add('chrome'); $l.Add('edge')
+  foreach ($x in $script:Extra) { $l.Add([string]$x.browser + '@' + [string]$x.id) }
+  return , ($l.ToArray())
+}
+# รายการสำหรับหน้าเว็บ (boot + คำตอบของ /api/extra-dirs) · profiles = จำนวนใน info_cache (-1 = หาโฟลเดอร์/Local State ไม่เจอ)
+function Get-ExtraOut {
+  Initialize-Extra
+  $out = [System.Collections.Generic.List[object]]::new()
+  foreach ($x in $script:Extra) {
+    $n = -1
+    try { $ls = Get-LocalState ([string]$x.browser + '@' + [string]$x.id); if ($null -ne $ls) { $n = [int]$ls.Dirs.Count } } catch { }
+    $out.Add([ordered]@{ id = [string]$x.id; label = [string]$x.label; path = [string]$x.path; display = [string](Get-DisplayPath ([string]$x.path)); browser = [string]$x.browser; profiles = [int]$n })
+  }
+  return , ($out.ToArray())
+}
+# อ่าน Local State ของโฟลเดอร์ใดๆ (อ่านอย่างเดียว) → @{ Ok; N; Names; Mtime } · ไม่มีไฟล์ = $null
+function Read-UdInfo([string]$ud) {
+  $fi = [System.IO.FileInfo]::new([IO.Path]::Combine($ud, 'Local State'))
+  if (-not $fi.Exists) { return $null }
+  $mt = [long]([DateTimeOffset]::new($fi.LastWriteTimeUtc)).ToUnixTimeMilliseconds()
+  Initialize-Json
+  $o = $null
+  try { $o = $script:Js.DeserializeObject((Read-SharedText $fi.FullName)) } catch { return @{ Ok = $false; N = 0; Names = @(); Mtime = $mt } }
+  $ic = $null
+  if ($o -is [Collections.IDictionary] -and $o['profile'] -is [Collections.IDictionary]) { $ic = $o['profile']['info_cache'] }
+  if (-not ($ic -is [Collections.IDictionary])) { return @{ Ok = $false; N = 0; Names = @(); Mtime = $mt } }
+  $names = [System.Collections.Generic.List[string]]::new()
+  foreach ($k in $ic.Keys) { if ($names.Count -ge 3) { break }; $pv = $ic[$k]; if ($pv -is [Collections.IDictionary] -and $pv['name']) { $names.Add([string]$pv['name']) } else { $names.Add([string]$k) } }
+  return @{ Ok = $true; N = [int]$ic.Count; Names = $names.ToArray(); Mtime = $mt }
+}
+
+# POST /api/extra-dirs { path, browser?, label? } → { ok, id, items }
+function Invoke-ExtraAdd($req) {
+  $j = Read-BodyJson $req
+  if (-not $j.Ok) { return (New-ErrResp 400 $j.Err) }
+  $o = $j.Obj
+  if (-not ($o -is [Collections.IDictionary])) { return (New-ErrResp 400 'ต้องเป็น object') }
+  if (-not ($o['path'] -is [string])) { return (New-ErrResp 400 'ต้องใส่ที่อยู่โฟลเดอร์') }
+  $full = ConvertTo-ExtraPath $o['path']
+  if ($null -eq $full) { return (New-ErrResp 400 'ที่อยู่โฟลเดอร์ไม่ถูกต้อง (ต้องเป็นแบบ C:\...\ชื่อโฟลเดอร์ บนเครื่องนี้)') }
+  # วางที่อยู่ไฟล์ Local State มา → ใช้โฟลเดอร์ของมัน
+  if ([IO.Path]::GetFileName($full) -ieq 'Local State' -and [IO.File]::Exists($full)) { $full = [IO.Path]::GetDirectoryName($full).TrimEnd('\') }
+  if (Test-ProtectedUd $full) { return (New-ErrResp 400 'นี่คือโฟลเดอร์หลักของ Chrome/Edge (หรือของ WCR Hub) — มีในรายการอยู่แล้ว ไม่ต้องเพิ่ม') }
+  if (-not [IO.Directory]::Exists($full)) { return (New-ErrResp 400 'ไม่พบโฟลเดอร์นี้') }
+  $info = Read-UdInfo $full
+  if ($null -eq $info) {
+    $par = [IO.Path]::GetDirectoryName($full)
+    if ($par -and [IO.File]::Exists([IO.Path]::Combine($par, 'Local State'))) { return (New-ErrResp 400 'นี่คือโฟลเดอร์โปรไฟล์ข้างใน — ให้เลือกโฟลเดอร์แม่ (ที่มีไฟล์ Local State) แทน') }
+    return (New-ErrResp 400 'โฟลเดอร์นี้ไม่มีไฟล์ Local State — ต้องเป็นโฟลเดอร์ที่บอทใส่ใน --user-data-dir')
+  }
+  if (-not $info.Ok) { return (New-ErrResp 400 'อ่านไฟล์ Local State ในโฟลเดอร์นี้ไม่ได้') }
+  Initialize-Extra
+  $xid = Get-ExtraId $full
+  if ($script:ExtraById.ContainsKey($xid)) { return (New-ErrResp 409 'เพิ่มโฟลเดอร์นี้ไว้แล้ว') }
+  if ($script:Extra.Count -ge $script:ExtraMax) { return (New-ErrResp 400 "เพิ่มได้สูงสุด $($script:ExtraMax) โฟลเดอร์") }
+  $xb = $o['browser']
+  if ($null -eq $xb) { $xb = 'chrome'; if ($full.IndexOf('edge', [StringComparison]::OrdinalIgnoreCase) -ge 0) { $xb = 'edge' } }
+  elseif (-not ($xb -is [string]) -or ($xb -cne 'chrome' -and $xb -cne 'edge')) { return (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') }
+  $lb = $o['label']
+  if ($null -eq $lb) { $lb = Get-ExtraLabel $full }
+  elseif (-not (Test-ExtraLabel $lb)) { return (New-ErrResp 400 'ชื่อเรียกต้องยาว 1–40 ตัว') }
+  $item = [ordered]@{ id = $xid; label = ([string]$lb).Trim(); path = $full; browser = [string]$xb }
+  $script:Extra.Add($item)
+  Save-Extra
+  Write-HubLog ("extra-dir add $xid ($xb, $($info.N) profiles)")
+  return (New-JsonObjResp 200 ([ordered]@{ ok = $true; id = $xid; items = (Get-ExtraOut) }))
+}
+# PUT /api/extra-dirs/<id> { label?, browser? } · DELETE /api/extra-dirs/<id> (เอาออกจากรายการเท่านั้น · ไม่แตะโฟลเดอร์)
+function Invoke-ExtraItem($req, [string]$xid) {
+  if (-not [regex]::IsMatch($xid, $script:ExtraIdRx)) { return (New-ErrResp 400 'id ไม่ถูกต้อง') }
+  Initialize-Extra
+  $x = $script:ExtraById[$xid]
+  if ($null -eq $x) { return (New-ErrResp 404 'ไม่พบโฟลเดอร์นี้ในรายการ') }
+  if ($req.Method -eq 'DELETE') {
+    [void]$script:Extra.Remove($x)
+    Save-Extra
+    $lsp = [IO.Path]::Combine([string]$x.path, 'Local State')
+    $script:LsMem.Remove($lsp)
+    Initialize-Cache; if ($script:Cache['ls'].ContainsKey($lsp)) { [void]$script:Cache['ls'].Remove($lsp); $script:CacheDirty = $true; Save-Cache }
+    Write-HubLog "extra-dir remove $xid"
+    return (New-JsonObjResp 200 ([ordered]@{ ok = $true; items = (Get-ExtraOut) }))
+  }
+  if ($req.Method -ne 'PUT') { return (New-ErrResp 405 'method ไม่รองรับ') }
+  $j = Read-BodyJson $req
+  if (-not $j.Ok) { return (New-ErrResp 400 $j.Err) }
+  $o = $j.Obj
+  if (-not ($o -is [Collections.IDictionary])) { return (New-ErrResp 400 'ต้องเป็น object') }
+  $nl = $o['label']; $nb = $o['browser']
+  if ($null -ne $nl -and -not (Test-ExtraLabel $nl)) { return (New-ErrResp 400 'ชื่อเรียกต้องยาว 1–40 ตัว') }
+  if ($null -ne $nb -and (-not ($nb -is [string]) -or ($nb -cne 'chrome' -and $nb -cne 'edge'))) { return (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') }
+  if ($null -ne $nl) { $x.label = ([string]$nl).Trim() }
+  if ($null -ne $nb) { $x.browser = [string]$nb }
+  Save-Extra
+  Write-HubLog "extra-dir update $xid"
+  return (New-JsonObjResp 200 ([ordered]@{ ok = $true; items = (Get-ExtraOut) }))
+}
+
+# GET /api/extra-dirs/suggest — ค้นตอนกดปุ่มเท่านั้น (ไม่ทำตอนเปิดโปรแกรม) · จำกัดเวลา ~5 วิ · โฟลเดอร์ที่อ่านไม่ได้ข้ามเงียบ
+#  1) โฟลเดอร์ใต้ %LOCALAPPDATA% ลึกไม่เกิน 3 ชั้นที่มีไฟล์ Local State (ไม่ลงไปในโฟลเดอร์ที่เจอแล้ว · ไม่ตาม junction)
+#  2) --user-data-dir ของ chrome.exe / msedge.exe ตัวหลัก (ไม่มี --type=) ที่รันอยู่ — นอก LOCALAPPDATA ก็ได้
+#  ตัดทิ้ง: โฟลเดอร์หลัก · data\ ของ WCR Hub · LOCALAPPDATA\Temp · EBWebView · Microsoft\Copilot · ชื่อชั้นที่ดูเป็นของชั่วคราว/เทส
+#  (+ ไม่สแกน Packages (แอป Store) และโฟลเดอร์ของ browser ค่ายอื่น/รุ่น Beta — เปิดด้วย chrome.exe/msedge.exe ไม่ได้)
+$script:SugJunkRx = [regex]::new('(?i)(tmp|temp|probe|shot|lighthouse|playwright|headless)|^(cdp-|ct-)')
+$script:SugVendorRx = [regex]::new('(?i)^(BraveSoftware|Vivaldi|Opera Software|Yandex|Chromium|CentBrowser|Comodo|Packages|CrashDumps)$')
+$script:SugChannelRx = [regex]::new('(?i)^(Chrome|Edge) (Beta|Dev|SxS|Canary)$')
+function Test-SugSkipName([string]$name, [int]$depth, [string]$parentName) {
+  if ($script:SugJunkRx.IsMatch($name) -or $name -ieq 'EBWebView') { return $true }
+  if ($depth -eq 1 -and $script:SugVendorRx.IsMatch($name)) { return $true }
+  if ($depth -eq 2 -and $parentName -ieq 'Microsoft' -and $name -ieq 'Copilot') { return $true }
+  if ($depth -eq 2 -and $script:SugChannelRx.IsMatch($name)) { return $true }
+  return $false
+}
+# ใช้กับ path จาก process ที่รันอยู่ (อาจอยู่นอก LOCALAPPDATA) · ตรวจทุกชั้นหลังราก (LOCALAPPDATA / USERPROFILE / ไดรฟ์)
+function Test-SugSkipPath([string]$full) {
+  if (Test-ProtectedUd $full) { return $true }
+  $la = ([string]$env:LOCALAPPDATA).TrimEnd('\'); $up = ([string]$env:USERPROFILE).TrimEnd('\')
+  $rel = $full.Substring(3); $base = 0
+  if ($la -and (Test-UnderPath $full $la)) { $rel = $full.Substring([Math]::Min($full.Length, $la.Length + 1)); $base = 1 }
+  elseif ($up -and (Test-UnderPath $full $up)) { $rel = $full.Substring([Math]::Min($full.Length, $up.Length + 1)) }
+  $seg = $rel.Split([char[]]@([char]'\'), [StringSplitOptions]::RemoveEmptyEntries)
+  $prev = ''
+  for ($i = 0; $i -lt $seg.Count; $i++) {
+    $d = 99; if ($base -eq 1) { $d = $i + 1 }
+    if (Test-SugSkipName ([string]$seg[$i]) $d $prev) { return $true }
+    $prev = [string]$seg[$i]
+  }
+  return $false
+}
+function Get-SuggestJson {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $scanMs = 3800; $allMs = 5000
+  Initialize-Extra
+  $cands = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+  $truncated = $false; $scanned = 0
+  # 2) process ที่รันอยู่ก่อน (เร็ว · รู้ browser แน่นอน)
+  foreach ($pn in @('chrome', 'edge')) {
+    $exeName = $script:ProcName[$pn]
+    $cnt = 0; $ps = [Diagnostics.Process]::GetProcessesByName($exeName); $cnt = $ps.Count; foreach ($p in $ps) { $p.Dispose() }
+    if ($cnt -eq 0) { continue }
+    try {
+      if (-not $script:MgmtLoaded) { [void][Reflection.Assembly]::Load('System.Management, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a'); $script:MgmtLoaded = $true }
+      $q = [System.Management.ManagementObjectSearcher]::new("SELECT CommandLine FROM Win32_Process WHERE Name='$exeName.exe'")
+      try {
+        foreach ($mo in $q.Get()) {
+          $cmd = [string]$mo['CommandLine']; $mo.Dispose()
+          if (-not $cmd -or $cmd.IndexOf(' --type=', [StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+          $u = Get-UdFromCmd $cmd
+          if (-not $u) { continue }
+          $full = ConvertTo-ExtraPath $u
+          if ($null -eq $full -or (Test-SugSkipPath $full)) { continue }
+          if (-not $cands.ContainsKey($full)) { $cands[$full] = @{ Browser = $pn; Running = $true } } else { $cands[$full].Running = $true }
+        }
+      } finally { $q.Dispose() }
+    } catch { Write-HubLog ('suggest: process scan failed ' + $_.Exception.Message) }
+  }
+  # 1) สแกนใต้ LOCALAPPDATA (BFS 3 ชั้น)
+  $root = ([string]$env:LOCALAPPDATA).TrimEnd('\')
+  if ($root -and [IO.Directory]::Exists($root)) {
+    $level = [System.Collections.Generic.List[object]]::new()
+    $level.Add(@([IO.DirectoryInfo]::new($root), ''))
+    for ($depth = 1; $depth -le 3 -and $level.Count -gt 0 -and -not $truncated; $depth++) {
+      $next = [System.Collections.Generic.List[object]]::new()
+      foreach ($pair in $level) {
+        if ($sw.ElapsedMilliseconds -gt $scanMs) { $truncated = $true; break }
+        $children = $null
+        try { $children = @($pair[0].GetDirectories()) } catch { continue }
+        foreach ($c in $children) {
+          $scanned++
+          if (($c.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+          if (Test-SugSkipName $c.Name $depth ([string]$pair[1])) { continue }
+          $full = $c.FullName.TrimEnd('\')
+          if (Test-UnderPath $full $DataRoot) { continue }
+          $hasLs = $false
+          try { $hasLs = [IO.File]::Exists([IO.Path]::Combine($full, 'Local State')) } catch { }
+          if ($hasLs) {
+            if (-not (Test-ProtectedUd $full) -and -not $cands.ContainsKey($full)) {
+              $gb = 'chrome'; if ($full.IndexOf('edge', [StringComparison]::OrdinalIgnoreCase) -ge 0) { $gb = 'edge' }
+              $cands[$full] = @{ Browser = $gb; Running = $false }
+            }
+            continue   # ไม่ลงไปในโฟลเดอร์ user-data-dir (ข้างในเป็นโปรไฟล์ ไม่ใช่ user-data-dir ซ้อน)
+          }
+          if ($depth -lt 3) { $next.Add(@($c, $c.Name)) }
+        }
+        if ($truncated) { break }
+      }
+      $level = $next
+    }
+  }
+  # เรียงตามเวลาแก้ Local State ล่าสุดก่อน แล้วอ่านจำนวนโปรไฟล์ทีละตัวจนได้ 15 (ไม่มีโปรไฟล์ = ข้าม)
+  $rows = [System.Collections.Generic.List[object]]::new()
+  foreach ($k in $cands.Keys) {
+    $mt = [long]0
+    try { $mt = [IO.File]::GetLastWriteTimeUtc([IO.Path]::Combine($k, 'Local State')).Ticks } catch { }
+    $rows.Add(@($k, $mt))
+  }
+  $rows.Sort([Comparison[object]] { param($a, $b) ([long]$b[1]).CompareTo([long]$a[1]) })
+  $items = [System.Collections.Generic.List[object]]::new()
+  foreach ($r in $rows) {
+    if ($items.Count -ge 15) { break }
+    if ($sw.ElapsedMilliseconds -gt $allMs) { $truncated = $true; break }
+    $full = [string]$r[0]; $cv = $cands[$full]
+    $info = $null
+    try { $info = Read-UdInfo $full } catch { }
+    if ($null -eq $info -or -not $info.Ok -or $info.N -lt 1) { continue }
+    $xid = Get-ExtraId $full
+    $items.Add([ordered]@{
+        id = $xid; path = $full; display = [string](Get-DisplayPath $full); browser = [string]$cv.Browser; label = [string](Get-ExtraLabel $full)
+        profiles = [int]$info.N; names = [string[]]$info.Names; modified = [long]$info.Mtime; running = [bool]$cv.Running; added = [bool]$script:ExtraById.ContainsKey($xid)
+      })
+  }
+  Write-HubLog ("suggest: $scanned dirs, $($cands.Count) candidates, $($items.Count) shown, $($sw.ElapsedMilliseconds)ms, truncated=$truncated")
+  return (ConvertTo-HubJson ([ordered]@{ items = $items.ToArray(); scanned = [int]$scanned; candidates = [int]$cands.Count; ms = [long]$sw.ElapsedMilliseconds; truncated = [bool]$truncated }))
+}
+
 # คืน @{ M; Entries; Dirs; UserData } หรือ $null ถ้าไม่มี Local State
 # แคช 2 ชั้น: หน่วยความจำ + cache.json · คีย์ = path + LastWriteTimeUtc (+ขนาด) — ไม่เปลี่ยน = ไม่ parse ซ้ำ
+# $bn = แหล่งโปรไฟล์ (source key): 'chrome' / 'edge' (โฟลเดอร์หลัก) หรือ '<browser>@<id>' (โฟลเดอร์เพิ่มเติม/บอท · DESIGN §21)
 function Get-LocalState([string]$bn) {
-  $b = $script:Browsers[$bn]
+  $b = Resolve-Source $bn
+  if ($null -eq $b) { return $null }
   $path = [IO.Path]::Combine($b.UserData, 'Local State')
   $fi = [System.IO.FileInfo]::new($path)
   if (-not $fi.Exists) { $script:LsMem.Remove($path); return $null }
@@ -385,7 +708,7 @@ function Get-LocalState([string]$bn) {
         $lu = [long]0
         if ($null -ne $p['active_time']) { try { $lu = [long][Math]::Round([double]$p['active_time'] * 1000) } catch { $lu = [long]0 } }
         $gaia = [string]$p['gaia_name']
-        if (-not $gaia -and $bn -eq 'edge') { $gaia = ([string]$p['edge_account_first_name'] + ' ' + [string]$p['edge_account_last_name']).Trim() }
+        if (-not $gaia -and $b.Bn -eq 'edge') { $gaia = ([string]$p['edge_account_first_name'] + ' ' + [string]$p['edge_account_last_name']).Trim() }
         $list.Add([ordered]@{ dir = [string]$k; name = $name; color = [string]$color; lastUsed = $lu; userName = [string]$p['user_name']; gaiaName = [string]$gaia })
       }
     }
@@ -409,18 +732,21 @@ function Get-ProfilesJson {
   $pf = $script:Cache['pf']
   $sig = [System.Text.StringBuilder]::new()
   $work = [System.Collections.Generic.List[object]]::new()
-  foreach ($bn in @('chrome', 'edge')) {
+  foreach ($sk in (Get-SourceKeys)) {
     $ls = $null
-    try { $ls = Get-LocalState $bn } catch { Write-HubLog ("local state $bn failed: " + $_.Exception.Message) }
+    try { $ls = Get-LocalState $sk } catch { Write-HubLog ("local state $sk failed: " + $_.Exception.Message) }
     if ($null -eq $ls) { continue }
-    [void]$sig.Append($bn).Append('=').Append($ls.M).Append(';')
+    $srcInfo = Resolve-Source $sk
+    [void]$sig.Append($sk).Append('=').Append($ls.M).Append(';')
+    if ($null -ne $srcInfo.Src) { [void]$sig.Append($srcInfo.Src.label).Append(';') }
     foreach ($e in $ls.Entries) {
+      if ($null -ne $srcInfo.Src -and -not (Test-SafeDirName ([string]$e['dir']))) { continue }   # โฟลเดอร์บอท: key แปลก = ข้าม
       $pp = [IO.Path]::Combine($ls.UserData, [string]$e['dir'], 'Preferences')
       $fi = [System.IO.FileInfo]::new($pp)
       $pm = ''
       if ($fi.Exists) { $pm = [string]$fi.LastWriteTimeUtc.Ticks + ':' + $fi.Length }
       [void]$sig.Append($pm).Append(';')
-      $work.Add(@($bn, $e, $pp, $pm))
+      $work.Add(@($sk, $e, $pp, $pm, $srcInfo))
     }
   }
   $sigs = $sig.ToString()
@@ -463,10 +789,14 @@ function Get-ProfilesJson {
         if (-not $dupe) { $emails.Add($xs) }
       }
     }
-    $out.Add([ordered]@{
-        key = "$bn|$dir"; browser = [string]$bn; dir = $dir; name = [string]$e['name']; color = [string]$e['color']
-        lastUsed = [long]$e['lastUsed']; autoEmails = $emails.ToArray(); gaiaName = [string]$e['gaiaName']
-      })
+    $si = $w[4]
+    $po = [ordered]@{
+      key = "$bn|$dir"; browser = [string]$si.Bn; dir = $dir; name = [string]$e['name']; color = [string]$e['color']
+      lastUsed = [long]$e['lastUsed']; autoEmails = $emails.ToArray(); gaiaName = [string]$e['gaiaName']
+    }
+    # โปรไฟล์จากโฟลเดอร์เพิ่มเติม/บอท (§21): key = "<browser>@<id>|<dir>" · UI ใช้ src ทำป้าย 🤖
+    if ($null -ne $si.Src) { $po.src = [ordered]@{ id = [string]$si.Src.id; label = [string]$si.Src.label } }
+    $out.Add($po)
   }
   # ล้างแคช Preferences ของโปรไฟล์ที่หายไปแล้ว
   foreach ($k in @($pf.Keys)) { if (-not $seen.Contains($k)) { [void]$pf.Remove($k); $script:CacheDirty = $true } }
@@ -561,6 +891,7 @@ function Get-BootJson {
   [void]$sb.Append(',"dryRun":').Append($script:Js.Serialize([bool]$DryRun))
   [void]$sb.Append(',"browsers":').Append($script:Js.Serialize($br))
   [void]$sb.Append(',"profiles":').Append($prof)
+  [void]$sb.Append(',"extraDirs":').Append($script:Js.Serialize((Get-ExtraOut)))
   [void]$sb.Append(',"data":').Append((Get-DataText))
   [void]$sb.Append(',"settings":').Append((Get-SettingsText))
   [void]$sb.Append(',"themes":').Append($script:Js.Serialize((Get-ThemeList)))
@@ -593,22 +924,33 @@ function New-LaunchResp([string]$exe, [string[]]$argList, $extra) {
   return (New-JsonResp 200 (ConvertTo-HubJson $o))
 }
 
-# ตรวจ { browser, dir } (DESIGN §4) → @{ Obj; Bn; Dir } หรือ @{ Resp = <400> }
-function Read-ProfileTarget($req) {
+# ตรวจ { browser, dir, src? } (DESIGN §4, §21) → @{ Obj; Bn; Dir; Src } หรือ @{ Resp = <400> }
+# src = id ของโฟลเดอร์บอท (§21) · ยอมรับเฉพาะ $allowExtra (เปิดโปรไฟล์) — ลบโปรไฟล์/ลบรหัส/หน้าตั้งค่า ห้ามแตะโฟลเดอร์บอท
+function Read-ProfileTarget($req, [bool]$allowExtra) {
   $j = Read-BodyJson $req
   if (-not $j.Ok) { return @{ Resp = (New-ErrResp 400 $j.Err) } }
   $o = $j.Obj
   if (-not ($o -is [Collections.IDictionary])) { return @{ Resp = (New-ErrResp 400 'ต้องเป็น object') } }
-  $bn = $o['browser']; $dir = $o['dir']
+  $bn = $o['browser']; $dir = $o['dir']; $src = $o['src']
   if (-not ($bn -is [string]) -or ($bn -cne 'chrome' -and $bn -cne 'edge')) { return @{ Resp = (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') } }
   if (-not ($dir -is [string]) -or $dir.Length -eq 0 -or $dir.Length -gt 100 -or $dir.Contains('"') -or $dir.StartsWith('-')) { return @{ Resp = (New-ErrResp 400 'dir ไม่ถูกต้อง') } }
-  $ls = Get-LocalState $bn
-  if ($null -eq $ls -or -not $ls.Dirs.Contains($dir)) { return @{ Resp = (New-ErrResp 400 'ไม่พบโปรไฟล์นี้'); Bn = [string]$bn; NotFound = $true } }
-  return @{ Obj = $o; Bn = [string]$bn; Dir = [string]$dir }
+  $sk = [string]$bn; $srcItem = $null
+  if ($null -ne $src) {
+    if (-not $allowExtra) { return @{ Resp = (New-ErrResp 400 'โปรไฟล์ของบอท/โฟลเดอร์อื่น ทำแบบนี้จาก WCR Hub ไม่ได้ (เปิดได้อย่างเดียว)') } }
+    if (-not ($src -is [string]) -or -not [regex]::IsMatch($src, $script:ExtraIdRx)) { return @{ Resp = (New-ErrResp 400 'src ไม่ถูกต้อง') } }
+    $sk = [string]$bn + '@' + $src
+    $si = Resolve-Source $sk
+    if ($null -eq $si) { return @{ Resp = (New-ErrResp 400 'ไม่พบโฟลเดอร์นี้ในรายการ (หรือ browser ไม่ตรง)') } }
+    if (-not (Test-SafeDirName $dir)) { return @{ Resp = (New-ErrResp 400 'dir ไม่ถูกต้อง') } }
+    $srcItem = $si.Src
+  }
+  $ls = Get-LocalState $sk
+  if ($null -eq $ls -or -not $ls.Dirs.Contains($dir)) { return @{ Resp = (New-ErrResp 400 'ไม่พบโปรไฟล์นี้'); Bn = [string]$bn; NotFound = ($null -eq $srcItem) } }
+  return @{ Obj = $o; Bn = [string]$bn; Dir = [string]$dir; Src = $srcItem }
 }
 
 function Invoke-Open($req) {
-  $t = Read-ProfileTarget $req
+  $t = Read-ProfileTarget $req $true
   if ($t.Resp) { return $t.Resp }
   $bn = $t.Bn; $dir = $t.Dir; $urls = $t.Obj['urls']
   $ul = [System.Collections.Generic.List[string]]::new()
@@ -623,11 +965,18 @@ function Invoke-Open($req) {
   $exe = Find-BrowserExe $bn
   if (-not $exe) { return (New-ErrResp 400 'ไม่ได้ติดตั้ง browser นี้') }
   $argList = [System.Collections.Generic.List[string]]::new()
-  $argList.AddRange((Get-UdArgs $bn))
+  $what = "open $bn|$dir"
+  if ($null -ne $t.Src) {
+    # โฟลเดอร์บอท (§21): path มาจากทะเบียนที่ server ตรวจแล้ว (ไม่มี " · ไม่มี \ ท้าย) · ไม่ใช่จาก body
+    $argList.Add('--user-data-dir="' + [string]$t.Src.path + '"')
+    $what = "open $bn@$($t.Src.id)|$dir"
+  } else {
+    $argList.AddRange((Get-UdArgs $bn))
+  }
   $argList.Add('--profile-directory="' + $dir + '"')
   foreach ($u in $ul) { $argList.Add('"' + $u + '"') }
   $arr = $argList.ToArray()
-  [void](Invoke-Launch $exe $arr "open $bn|$dir")
+  [void](Invoke-Launch $exe $arr $what)
   return (New-LaunchResp $exe $arr $null)
 }
 
@@ -1242,7 +1591,8 @@ function Start-PwPass {
   $seenKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   $seenDirs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   $all = 0
-  foreach ($bn in @('chrome', 'edge')) {
+  # ทุกแหล่ง รวมโฟลเดอร์บอท (§21 · อ่านสำเนาอย่างเดียวเหมือนโฟลเดอร์หลัก)
+  foreach ($bn in (Get-SourceKeys)) {
     $ls = $null
     try { $ls = Get-LocalState $bn } catch { }
     if ($null -eq $ls) { continue }
@@ -1325,7 +1675,8 @@ function Get-PasswordsResp($req) {
   $bar = $key.IndexOf('|')
   if ($bar -le 0) { return (New-ErrResp 400 'key ไม่ถูกต้อง') }
   $bn = $key.Substring(0, $bar); $dir = $key.Substring($bar + 1)
-  if ($bn -cne 'chrome' -and $bn -cne 'edge') { return (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') }
+  # $bn = source key: chrome / edge / <browser>@<id> (โฟลเดอร์บอท §21 · ดูได้อย่างเดียว)
+  if ($null -eq (Resolve-Source $bn)) { return (New-ErrResp 400 'browser ต้องเป็น chrome หรือ edge') }
   if (-not (Test-SafeDirName $dir)) { return (New-ErrResp 400 'dir ไม่ถูกต้อง') }
   $ls = Get-LocalState $bn
   if ($null -eq $ls -or -not $ls.Dirs.Contains($dir)) { return (New-ErrResp 400 'ไม่พบโปรไฟล์นี้') }
@@ -1727,6 +2078,16 @@ function Invoke-Api($req, [string]$path) {
       if ($null -eq $tm -or [string]$tm.M['kind'] -cne 'pw') { return (New-ErrResp 404 'ไม่พบรายการในถังขยะ') }
       return (Invoke-RestorePasswords $tm)
     }
+    '/api/extra-dirs' {
+      # โฟลเดอร์ user-data-dir เพิ่มเติม/บอท (§21): GET รายการ · POST { path, browser?, label? } เพิ่ม
+      if ($m -eq 'GET') { return (New-JsonObjResp 200 ([ordered]@{ items = (Get-ExtraOut) })) }
+      if ($m -eq 'POST') { return (Invoke-ExtraAdd $req) }
+      return (New-ErrResp 405 'method ไม่รองรับ')
+    }
+    '/api/extra-dirs/suggest' {
+      if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
+      return (New-JsonResp 200 (Get-SuggestJson))
+    }
     '/api/trash' {
       if ($m -ne 'GET') { return (New-ErrResp 405 'method ไม่รองรับ') }
       return (New-JsonResp 200 (Get-TrashJson))
@@ -1761,6 +2122,8 @@ function Invoke-Api($req, [string]$path) {
     }
   }
 
+  $mx = [regex]::Match($path, '^/api/extra-dirs/([^/]*)\z')
+  if ($mx.Success) { return (Invoke-ExtraItem $req $mx.Groups[1].Value) }
   $mt = [regex]::Match($path, '^/api/(themes|store)/([^/]*)\z')
   if ($mt.Success) {
     $kind = $mt.Groups[1].Value

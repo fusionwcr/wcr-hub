@@ -29,7 +29,7 @@ brand/logo.svg  brand/wcr-hub.ico  brand/options/*   ← 2e
 ```
 %LOCALAPPDATA%\WCR-Hub\app\    ← แทนที่ทั้งหมดทุกครั้งที่อัปเดต (server web themes apps brand)
 %LOCALAPPDATA%\WCR-Hub\data\   ← ข้อมูลผู้ใช้ ห้ามทับ/ห้ามลบตอนอัปเดต
-    profiles.json   settings.json   cache.json   run.json
+    profiles.json   settings.json   cache.json   run.json   extra-dirs.json (§21)
     themes\<id>.json   themes\deco\*.svg      ← ธีมที่ผู้ใช้สร้าง
     apps\<id>\...                             ← แอปที่ผู้ใช้/ทีมทำเอง
     store\<appId>.json                        ← ข้อมูลของแต่ละแอป (เช่น kanban)
@@ -95,6 +95,9 @@ Content-Type: html css js json svg png ico woff2 · `Cache-Control: no-cache` ·
 | GET | `/api/passwords?key=<key>` | รายการ `{ key, items:[{ site, realm, username, lastUsed, timesUsed, store, sync }] }` เรียงตามเว็บ · ไม่มีรหัสผ่าน (ข้อ 19, 20) |
 | POST | `/api/delete-passwords` | `{ browser, dir, items:[{ realm, username }] }` หรือ `{ browser, dir, all:true }` → `{ ok, key, deleted, trashId, count, accounts, synced }` · browser รันอยู่ = 409 (ข้อ 20) |
 | POST | `/api/restore-passwords` | `{ trashId }` (`pw-…`) → `{ ok, key, restored, mode:"file"\|"merge", count, accounts }` (ข้อ 20) |
+| GET/POST | `/api/extra-dirs` | โฟลเดอร์บอท: GET `{ items }` · POST `{ path, browser?, label? }` → `{ ok, id, items }` (ข้อ 21) |
+| PUT/DELETE | `/api/extra-dirs/<id>` | `{ label?, browser? }` → `{ ok, items }` · DELETE = เอาออกจากรายการ (ไม่แตะโฟลเดอร์) (ข้อ 21) |
+| GET | `/api/extra-dirs/suggest` | ค้นโฟลเดอร์บอทในเครื่อง (กดปุ่มเท่านั้น · ≤ ~5 วิ) → `{ items, scanned, candidates, ms, truncated }` (ข้อ 21) |
 | GET | `/api/ping` | `{ ok }` (หน้าเว็บเรียกทุก 30 วิ) |
 | POST | `/api/bye` | ปิด server (รับจาก sendBeacon — **sendBeacon ใส่ header ไม่ได้** → ให้ส่ง token ใน body `t=<token>` แบบ text/plain แทน และ server รับเฉพาะ path นี้แบบนี้) |
 
@@ -110,6 +113,7 @@ Content-Type: html css js json svg png ico woff2 · `Cache-Control: no-cache` ·
 - `color` = `profile_highlight_color` (int ARGB มีเครื่องหมาย → เอา RGB) ถ้าไม่มีใช้ `default_avatar_fill_color` ถ้าไม่มีอีก = สีจาก hash ชื่อ (ชุดสีสวยๆ ~12 สี)
 - `autoEmails` = `user_name` (ถ้ามี) + อีเมลใน `account_info[].email` ของไฟล์ `<User Data>\<dir>\Preferences` — **ห้าม ConvertFrom-Json ไฟล์ Preferences ทั้งก้อน (ใหญ่ ช้า)** · ให้หา `"account_info":[` แล้วตัดถึง `]` ที่ปิดคู่ แล้ว regex `"email":"([^"]+)"` · แคชผลใน `data\cache.json` คีย์ด้วย path+LastWriteTimeUtc → เปิดครั้งถัดไปไม่ต้องอ่านซ้ำถ้าไฟล์ไม่เปลี่ยน
 - browser ไหนไม่ได้ติดตั้ง/ไม่มี Local State → ข้ามเงียบๆ
+- โปรไฟล์จากโฟลเดอร์บอท (ข้อ 21): `key = "chrome@<id>|Default"` · `browser` = browser ที่เปิด · มี `src: { id, label }` · boot มี `extraDirs` เพิ่ม
 
 **themes** (ใน boot) = array ของธีมติดเครื่อง (`app\themes\*.json`, `builtin:true`) + ธีมผู้ใช้ (`data\themes\*.json`, `builtin:false`)
 **apps** (ใน boot) = array `{ id, name, icon, order, builtin }` จาก `app\apps\*\app.json` + `data\apps\*\app.json` เรียงตาม order
@@ -356,6 +360,43 @@ Chrome/Edge เก็บชื่อโปรไฟล์ใน Local State ข�
 - mock: ลบ/กู้จริงใน localStorage · `?running=chrome` ทดสอบ 409
 
 **ทดสอบแล้ว (scratch · Chrome 158 / Edge 159 · บนเครื่องมี policy PasswordManagerEnabled=0 → เซฟผ่าน browser ไม่ได้ จึงใส่แถวเองด้วยรหัสสมมติที่เข้ารหัส v10 ด้วยกุญแจของ scratch → หน้า password manager ของ browser แสดงจริง):** ลบตอนรัน 409 (ไม่สร้างสำรอง) · ลบ 1 รายการ: แถว+notes+insecure+sync metadata ของ id นั้นหาย อย่างอื่นไม่แตะ · integrity ok · เลิกทำ = ไฟล์ตรงกับก่อนลบทุกไบต์ · ลบทั้งหมด (2 ไฟล์) เหลือแค่แถว "ไม่ต้องเซฟ" · Chrome/Edge เปิดได้ หน้ารหัสผ่านโชว์ 0 → กู้คืน → โชว์ครบ (Chrome 8 · Edge 4) · กู้แบบรวมหลังไฟล์เปลี่ยน: ของใหม่อยู่ ของที่ลบกลับมาพร้อม note · Edge: logins_edge_extended + breached ถูกลบ · ถังขยะ 8 วันถูกล้าง 6 วันอยู่ · token ผิด 403 · body ผิด 400
+
+## 21. เบราว์เซอร์อื่น / บอท — โฟลเดอร์ `--user-data-dir` เพิ่มเติม (2026-12-17)
+เจ้าของ: "เครื่องที่มีบัญชีบอท Chrome ไม่เข้า (ไม่โผล่ใน WCR Hub) แก้ได้ไหม · เครื่องเราก็มี 2–3 ตัว" — บอทเปิด Chrome/Edge ด้วย `--user-data-dir` ของตัวเอง (เช่น `%LOCALAPPDATA%\my-bot\chrome-profile`) → ไม่อยู่ใน User Data หลัก จึงไม่เห็น
+**หลักการ: อ่าน + เปิดได้อย่างเดียว · ห้ามเขียนอะไรลงในโฟลเดอร์ของบอท** (บอทพึ่งโปรไฟล์พวกนี้)
+
+**ทะเบียน — `data\extra-dirs.json`** `{ "version":1, "items":[ { "id":"b20804173c", "label":"my-bot", "path":"C:\\...\\my-bot\\chrome-profile", "browser":"chrome" } ] }`
+- แยกจาก `settings.json` โดยตั้งใจ: settings ถูกหน้าเว็บ/host เขียนทับทั้งก้อนโดยไม่ตรวจ แต่ `path` ไปอยู่ใน argument ตอนเปิด browser → ให้ server เขียนเองเท่านั้น ผ่าน API ที่ตรวจทุกช่อง · ไฟล์พัง/แก้มือผิด → ตรวจซ้ำตอนโหลด ตัวไหนไม่ผ่านทิ้ง
+- `id` = sha1 ของ path เต็ม (ตัวพิมพ์เล็ก) 10 ตัวแรก (hex) → เพิ่มโฟลเดอร์เดิมซ้ำได้ id เดิม · สูงสุด 20 โฟลเดอร์ · `label` 1–40 ตัว (ค่าเริ่ม = ชื่อโฟลเดอร์ท้าย · ถ้าเป็นชื่อกลางๆ เช่น `User Data`/`chrome-profile` ใช้ชื่อโฟลเดอร์แม่) · `browser` เดาจาก path มีคำว่า `edge` → edge ไม่งั้น chrome (เปลี่ยนได้)
+- เพิ่มได้เมื่อ: path แบบ `X:\...` บนเครื่อง (ขยาย `%ENV%` · ตัด `"` และ `\` ท้าย · ไม่รับ `\\server\share`/relative) · โฟลเดอร์มีจริง · มีไฟล์ `Local State` ที่ parse ได้ (วาง path ของไฟล์ Local State มา = ใช้โฟลเดอร์ของมัน · วางโฟลเดอร์โปรไฟล์ข้างใน = บอกให้ใช้โฟลเดอร์แม่) · **ห้าม**: User Data หลักของ Chrome/Edge (ของจริง + ที่ชี้ทดสอบ) และทุกอย่างใต้ `data\` ของ WCR Hub · ซ้ำ = 409
+
+**key + การอ่าน**
+- source key: `chrome` / `edge` (โฟลเดอร์หลัก — **key เดิมไม่เปลี่ยน** `chrome|Profile 4`) · โฟลเดอร์บอท = `<browser>@<id>` → key โปรไฟล์ `chrome@b20804173c|Default` · ชื่อโฟลเดอร์โปรไฟล์ต้องผ่าน `Test-SafeDirName`
+- `Get-LocalState` / ลายเซ็นรายชื่อ / อีเมลจาก Preferences / cache.json ใช้ทางเดียวกับโฟลเดอร์หลัก (อ่านแบบ share · แคชตาม LastWriteTime) → boot อ่าน Local State เพิ่มแค่โฟลเดอร์ละไฟล์ · **ไม่สแกนดิสก์ตอนเปิดโปรแกรม**
+- profile object มี `src: { id, label }` · alias/แท็ก/อีเมล/ลิงก์/ดาว/กลุ่ม ใช้ key ใหม่ใน profiles.json ได้ทุกอย่าง
+- เปลี่ยน browser ของโฟลเดอร์ = key เปลี่ยน → หน้าเว็บย้ายโน้ตใน `profiles.json` จาก `chrome@id|…` ไป `edge@id|…` เอง · เอาโฟลเดอร์ออก = โน้ตยังอยู่ (เพิ่มกลับ → กลับมาเอง)
+
+**เปิด** — `POST /api/open { browser, dir, src, urls }` · `src` = id ในทะเบียน + browser ต้องตรงกับที่ลงทะเบียน + `dir` ตรง info_cache ตอนนั้น → `<exe> --user-data-dir="<path จากทะเบียน>" --profile-directory="<dir>" "<url>"…` (path ไม่มาจาก body) · `-DryRun` คืน args ไม่เปิดอะไร · หน้าเว็บขึ้น toast 6 วิ "ถ้าบอทจะใช้โปรไฟล์นี้ ให้ปิดหน้าต่างนี้ก่อน" (บอทที่เปิดด้วย `--remote-debugging-port` เกาะหน้าต่างที่คนเปิดไว้ไม่ได้)
+
+**ข้อจำกัด (server ปฏิเสธด้วย · ไม่ใช่แค่ซ่อนปุ่ม)**
+- `Read-ProfileTarget` รับ `src` เฉพาะ `/api/open` · `/api/delete-profile` `/api/delete-passwords` `/api/open-settings` ส่ง `src` มา = 400 · `browser:"chrome@…"` = 400 · `/api/new-profile` สร้างในโฟลเดอร์หลักเท่านั้น
+- รหัสที่เซฟ (ข้อ 19): นับ/ดูรายการได้ (ทางอ่านสำเนาเดิม ใช้ได้กับทุก user-data root) · ลบไม่ได้
+- UI: modal ✏️ ไม่มี "🗑 ลบโปรไฟล์" และลิงก์ "เปลี่ยนชื่อใน Chrome/Edge ↗" · popover 🔑 ไม่มีปุ่มลบ/ลบทั้งหมด + ท้าย "โปรไฟล์บอท ดูได้อย่างเดียว"
+
+**ค้นหา — `GET /api/extra-dirs/suggest`** (กดปุ่มเท่านั้น · บล็อก server ระหว่างค้น)
+1. `--user-data-dir` ของ `chrome.exe`/`msedge.exe` ตัวหลัก (ไม่มี `--type=`) ที่รันอยู่ (WMI · นอก LOCALAPPDATA ก็ได้ · รู้ browser จากชื่อ process · `running:true`)
+2. BFS ใต้ `%LOCALAPPDATA%` ลึก 3 ชั้นหาโฟลเดอร์ที่มี `Local State` · ไม่ลงไปในโฟลเดอร์ที่เจอแล้ว · ไม่ตาม junction · อ่านไม่ได้ข้ามเงียบ · หยุดสแกนที่ 3.8 วิ / ทั้งหมด 5 วิ (`truncated:true`)
+- ตัดทิ้ง: โฟลเดอร์หลัก · `data\` ของ WCR Hub · `LOCALAPPDATA\Temp` · `EBWebView` · `Microsoft\Copilot` · ชั้นที่ชื่อมี `tmp|temp|probe|shot|lighthouse|playwright|headless` หรือขึ้นต้น `cdp-`/`ct-` · (+ `Packages` · `CrashDumps` · browser ค่ายอื่น Brave/Vivaldi/Opera/Yandex/Chromium · `Chrome|Edge Beta/Dev/SxS/Canary` — เปิดด้วย chrome.exe/msedge.exe ไม่ได้/เสี่ยงข้ามเวอร์ชัน)
+- เรียง Local State แก้ล่าสุดก่อน → อ่านจำนวนโปรไฟล์ทีละตัว (0 = ข้าม) จนได้ 15 · item `{ id, path, display, browser, label, profiles, names (≤3), modified, running, added }` · `display` ย่อ `%LOCALAPPDATA%`/`%USERPROFILE%`
+- วัดจริง (เครื่องฟิวส์ 2026-12-17): สแกน 824 โฟลเดอร์ · เจอ 8 · ~1.3 วิ
+
+**UI**
+- ⚙ → "🤖 เบราว์เซอร์อื่น / บอท (n)" (ทั้งโหมด host และเบราว์เซอร์) → modal: รายการปัจจุบัน (สลับ Chrome/Edge ด้วยไอคอน · ชื่อป้ายแก้ในแถว Enter/blur บันทึก Esc ยกเลิก · จำนวนโปรไฟล์ / ⚠ ไม่พบ · ✕ เอาออก = ยืนยันในแถว "ไฟล์ของบอทไม่ถูกแตะ") → ช่องวาง path + ＋ + ปุ่ม "ค้นหา" → กล่องผลค้นหา (ไอคอน browser · ชื่อ · ● เปิดอยู่ · path · n โปรไฟล์ · ใช้ล่าสุด · ＋ เพิ่ม / ✓) · เพิ่ม/เอาออก/แก้ → รีโหลดรายชื่อทันที
+- แถวโปรไฟล์บอท: ป้าย `🤖 <label>` หลังชื่อ (tooltip = path) · ค้นด้วยชื่อป้ายได้ · ตัวกรอง browser มีปุ่ม 🤖 n (โผล่เมื่อมีโปรไฟล์บอท · settings `browser:"bot"`) · Chrome/Edge ยังนับรวมโปรไฟล์บอทตาม browser
+- `hub.profiles()` (แอปใน iframe) มี `src`
+- mock: ตัวอย่าง 2 โฟลเดอร์ (3 โปรไฟล์ 🤖) + ผลค้นหา 4 รายการ (path สมมติ) · `&bots=0` เริ่มแบบไม่มี
+
+**ทดสอบแล้ว (scratch · `-DryRun` · `WCRHUB_*_USERDATA` ชี้ scratch):** เพิ่ม: relative/UNC/ไม่มีโฟลเดอร์/ไม่มี Local State/โฟลเดอร์โปรไฟล์ข้างใน/User Data หลัก (จริง+ทดสอบ)/ใต้ data/browser ผิด/ชื่อยาว = 400 · ซ้ำ (ตัวพิมพ์ต่าง) = 409 · ครบ 20 = 400 · key เดิมไม่เปลี่ยน · key บอท + src + อีเมล · open DryRun ได้ `--user-data-dir` ถูก · src/browser/dir ผิด = 400 · ลบโปรไฟล์/ลบรหัส/หน้าตั้งค่า/สร้างโปรไฟล์ในโฟลเดอร์บอท = 400 · แก้ป้าย/browser · เอาออก (ไฟล์บอทไม่ถูกแตะ — mtime เดิมทุกไฟล์) · token ผิด 403 · ค้นหา %LOCALAPPDATA% จริง (อ่านอย่างเดียว) · พิมพ์ค้น 203 โปรไฟล์ median 7.8 ms
 
 ## 15. ห้ามทำ (ทุก agent)
 - ห้ามสร้าง/แก้ไฟล์นอกโฟลเดอร์ของตัวเองใน `chrome-hub\` (ยกเว้นโฟลเดอร์ทดสอบใน scratchpad ที่ได้รับ)
