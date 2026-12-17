@@ -8,6 +8,8 @@
 `powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1` (หรือดับเบิลคลิก `install\ติดตั้ง WCR Hub.cmd`) · ติดตั้งทับ = อัปเดต ข้อมูลผู้ใช้ไม่หาย · `-Uninstall` ถอน · `-NoAutostart` ไม่เปิดพร้อม Windows
 - โปรแกรมที่ติดตั้งแล้ว: `%LOCALAPPDATA%\WCR-Hub\app\` (ถูกแทนทั้งก้อนทุกครั้งที่ติดตั้ง — แก้ที่ repo นี้ แล้วติดตั้งทับ)
 - ข้อมูลผู้ใช้: `%LOCALAPPDATA%\WCR-Hub\data\` (ส่วนตัว · ห้ามลบ · ห้ามใส่ใน repo) · log อยู่ที่ `host.log` / `hub.log`
+- ตัวติดตั้งลงสกิล `/wcr-hub` ให้ Claude Code ในเครื่องด้วย (`%USERPROFILE%\.claude\skills\wcr-hub\` · ต้นฉบับอยู่ `skill\wcr-hub\SKILL.md`) + คัดลอก CLAUDE.md/DESIGN.md ไป `app\docs\`
+- **ติดตั้งเสร็จ ให้บอกผู้ใช้ทันที 3 อย่าง:** (1) เปิดหน้าต่างด้วย `Ctrl+Alt+Space` หรือไอคอน WCR Hub บนเดสก์ท็อป (2) ขอให้ Claude ทำแอปส่วนตัวเป็นแท็บใน WCR Hub ได้ เช่น จดยอด · โน้ต · เช็กลิสต์ — อัปเดตแล้วไม่หาย (3) ขอให้แก้หน้าตา/ฟีเจอร์ของแอปได้ · ทั้งสองอย่างพิมพ์ `/wcr-hub` ในแชทใหม่ (สกิลเพิ่งลง ต้องเปิดแชทใหม่ก่อนถึงเห็น)
 
 ## ต่อยอด
 1. แตกสาขาใหม่ก่อนแก้ (`git switch -c <ชื่อ>`) — พังแล้วกลับ `main` ติดตั้งทับได้ทันที

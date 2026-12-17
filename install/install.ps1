@@ -10,6 +10,8 @@
 .PARAMETER NoStart      ติดตั้งเสร็จไม่สั่งเปิดโปรแกรมเบื้องหลัง
 .PARAMETER RunName      ชื่อค่าใน HKCU Run (ค่าเริ่ม 'WCR Hub') — ไว้เทส
 .PARAMETER NoPasswordPolicy  ไม่ถามเรื่องปิดการบันทึกรหัสผ่านในเบราว์เซอร์ (ค่าเริ่ม = ถามด้วยหน้าต่างเด้ง ถ้ายังไม่ได้ปิด)
+.PARAMETER NoSkill      ไม่ลงสกิล /wcr-hub ให้ Claude Code (ค่าเริ่ม = ลง ถ้าเครื่องมี Claude Code)
+.PARAMETER SkillDir     โฟลเดอร์สกิล (ค่าเริ่ม %USERPROFILE%\.claude\skills) — ไว้เทส
 .PARAMETER OldDataFile  ไฟล์ profiles.json ของสารบัญตัวเก่า (ค่าเริ่ม %LOCALAPPDATA%\chrome-hub\profiles.json)
 #>
 [CmdletBinding()]
@@ -24,12 +26,15 @@ param(
     [switch]$NoAutostart,
     [switch]$NoStart,
     [switch]$NoPasswordPolicy,
+    [switch]$NoSkill,
+    [string]$SkillDir,
     [string]$RunName = 'WCR Hub'
 )
 $ErrorActionPreference = 'Stop'
 
 if (-not $Source)      { $Source = Split-Path -Parent $PSScriptRoot }
 if (-not $InstallRoot) { $InstallRoot = Join-Path $env:LOCALAPPDATA 'WCR-Hub' }
+if (-not $SkillDir)    { $SkillDir = Join-Path $env:USERPROFILE '.claude\skills' }
 if (-not $OldDataFile) { $OldDataFile = Join-Path $env:LOCALAPPDATA 'chrome-hub\profiles.json' }
 $Source      = [IO.Path]::GetFullPath($Source)
 $InstallRoot = [IO.Path]::GetFullPath($InstallRoot)
@@ -156,6 +161,8 @@ try {
         }
         if (Get-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue) { Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue; Write-Step "ลบค่า Run '$RunName'" }
         if (Test-Path -LiteralPath $AppDir) { Remove-Item -LiteralPath $AppDir -Recurse -Force; Write-Step "ลบ $AppDir" }
+        $sk = Join-Path $SkillDir 'wcr-hub'; $skf = Join-Path $sk 'SKILL.md'
+        if ((Test-Path -LiteralPath $skf) -and ([IO.File]::ReadAllText($skf) -match 'fusionwcr/wcr-hub')) { Remove-Item -LiteralPath $sk -Recurse -Force; Write-Step "ลบสกิล $sk" }
         if ($RemoveData) {
             if (Test-Path -LiteralPath $DataDir) { Remove-Item -LiteralPath $DataDir -Recurse -Force; Write-Step "ลบ $DataDir" }
             if ((Test-Path -LiteralPath $InstallRoot) -and -not (Get-ChildItem -LiteralPath $InstallRoot -Force)) { Remove-Item -LiteralPath $InstallRoot -Force }
@@ -188,6 +195,20 @@ try {
         if (Test-Path -LiteralPath $ls) { Copy-Item -LiteralPath $ls -Destination (Join-Path $hdst 'lib') -Recurse -Force } else { Write-Warn 'ไม่พบ host\lib' }
         Write-Step 'คัดลอก host'
     } else { Write-Warn 'ไม่พบโฟลเดอร์ host ในต้นฉบับ — ข้าม' }
+
+    # docs\ : คู่มือให้ Claude ในเครื่องผู้ใช้อ่าน (สกิล /wcr-hub ชี้มาที่นี่)
+    $ddst = Join-Path $AppDir 'docs'; New-Item -ItemType Directory -Path $ddst -Force | Out-Null
+    foreach ($n in 'CLAUDE.md','DESIGN.md') { $s = Join-Path $Source $n; if (Test-Path -LiteralPath $s) { Copy-Item -LiteralPath $s -Destination $ddst -Force } }
+
+    # สกิล /wcr-hub ให้ Claude Code ในเครื่องนี้ (ทำแอปส่วนตัว · แก้แอป) — ลงเฉพาะเครื่องที่มี Claude Code
+    $skill = '(ไม่ได้ลง)'
+    $ssrc = Join-Path $Source 'skill\wcr-hub\SKILL.md'
+    if (-not $NoSkill -and (Test-Path -LiteralPath $ssrc)) {
+        if (Test-Path -LiteralPath (Split-Path -Parent $SkillDir)) {
+            try { $sdst = Join-Path $SkillDir 'wcr-hub'; New-Item -ItemType Directory -Path $sdst -Force | Out-Null; Copy-Item -LiteralPath $ssrc -Destination $sdst -Force; $skill = "/wcr-hub → $sdst" }
+            catch { Write-Warn "ลงสกิลไม่สำเร็จ: $($_.Exception.Message)" }
+        } else { $skill = 'ไม่พบ Claude Code ในเครื่องนี้ — ข้าม' }
+    }
 
     # data\ : สร้างถ้าไม่มี ไม่แตะของเดิม
     if (-not (Test-Path -LiteralPath $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Force | Out-Null }
@@ -262,6 +283,8 @@ try {
     Write-Host "  เปิดพร้อม Windows: $autostart · $started"
     Write-Host "  เรียกหน้าต่าง    : Ctrl+Alt+Space · หรือไอคอน WCR Hub บนเดสก์ท็อป / ถาดมุมขวาล่าง"
     Write-Host "  ติดตั้งที่      : $InstallRoot"
+    Write-Host "  สกิล Claude     : $skill"
+    Write-Host '  ทำแอปส่วนตัว/แก้แอป: เปิด Claude Code แล้วพิมพ์ /wcr-hub'
     Write-Host "  รหัสผ่านในเบราว์เซอร์: $pwPolicy"
     Write-Host "  ย้ายข้อมูลเก่า  : $migrated โปรไฟล์"
     if ($made.Count) { foreach ($l in $made) { Write-Host "  ช็อตคัท        : $l" } } else { Write-Host '  ช็อตคัท        : (ไม่ได้สร้าง)' }
